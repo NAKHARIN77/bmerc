@@ -108,6 +108,24 @@ describe('Plan billing: checkout, report a transfer, owner confirms (e2e)', () =
     await db.invoice.updateMany({ where: { id: { in: [second.id, third.id] } }, data: { status: 'void' } }); // leave the next test a clean start
   });
 
+  it('issues a new invoice at the new price when the owner changed the plan price', async () => {
+    const old = (await http().post('/api/v1/billing/checkout').set(as(RAYONG)).send({ planId: starter.id }).expect(201)).body;
+    made.push(old.id);
+    expect((await http().get(`/api/v1/billing/invoices/${old.id}`).set(as(RAYONG)).expect(200)).body.priceChanged).toBe(false);
+
+    await db.plan.update({ where: { id: starter.id }, data: { priceCents: 5900 } });
+    const stale = (await http().get(`/api/v1/billing/invoices/${old.id}`).set(as(RAYONG)).expect(200)).body;
+    expect(stale).toMatchObject({ amountCents: 4900, priceChanged: true });
+
+    const fresh = (await http().post('/api/v1/billing/checkout').set(as(RAYONG)).send({ planId: starter.id }).expect(201)).body;
+    made.push(fresh.id);
+    expect(fresh.id).not.toBe(old.id);
+    const inv = (await http().get(`/api/v1/billing/invoices/${fresh.id}`).set(as(RAYONG)).expect(200)).body;
+    expect(inv).toMatchObject({ amountCents: 5900, taxCents: Math.round(5900 * 0.07), priceChanged: false });
+    expect((await db.invoice.findUniqueOrThrow({ where: { id: old.id } })).status).toBe('void');
+    await db.invoice.update({ where: { id: fresh.id }, data: { status: 'void' } }); // leave the next test a clean start
+  });
+
   it('moves the company to the paid plan', async () => {
     const sub = (await http().get('/api/v1/billing/subscription').set(as(RAYONG)).expect(200)).body;
     const pro = sub.plans.find((p: { code: string }) => p.code === 'pro');

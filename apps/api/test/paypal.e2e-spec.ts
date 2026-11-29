@@ -67,6 +67,8 @@ describe('PayPal payments (e2e)', () => {
   let invoiceId = '';
   let otherId = '';
   let savedSub: { currentPeriodStart: Date; currentPeriodEnd: Date } | null = null;
+  let price = 0;
+  let total = '';
   const before = { id: process.env.PAYPAL_CLIENT_ID, secret: process.env.PAYPAL_CLIENT_SECRET, url: process.env.PAYPAL_API_URL };
   const restore = (k: string, v: string | undefined) => (v === undefined ? delete process.env[k] : (process.env[k] = v));
   const turnOn = () => {
@@ -91,13 +93,17 @@ describe('PayPal payments (e2e)', () => {
     companyId = admin.companyId!;
     const sub = await owner.subscription.findUniqueOrThrow({ where: { companyId }, select: { planId: true, currentPeriodStart: true, currentPeriodEnd: true } });
     savedSub = { currentPeriodStart: sub.currentPeriodStart, currentPeriodEnd: sub.currentPeriodEnd };
+    // Priced like the plan today (VAT 7%, Thailand), otherwise payment is refused as a stale price.
+    price = (await owner.plan.findUniqueOrThrow({ where: { id: sub.planId }, select: { priceCents: true } })).priceCents;
+    const tax = Math.round(price * 0.07);
+    total = ((price + tax) / 100).toFixed(2);
     const now = new Date();
     // Renewals of the current plan, so paying one does not change the company's plan.
     const make = (n: string) =>
       owner.invoice.create({
         data: {
           companyId, planId: sub.planId, number: `INV-PP-${n}-${Date.now()}`, periodStart: now, periodEnd: new Date(now.getTime() + 30 * 86_400_000),
-          amountCents: 9900, taxRateBps: 700, taxCents: 693, currency: 'USD', dueAt: new Date(now.getTime() + 7 * 86_400_000),
+          amountCents: price, taxRateBps: 700, taxCents: Math.round(price * 0.07), currency: 'USD', dueAt: new Date(now.getTime() + 7 * 86_400_000),
         },
       });
     invoiceId = (await make('A')).id;
@@ -128,7 +134,7 @@ describe('PayPal payments (e2e)', () => {
     const { url } = (await http().post(`/api/v1/billing/invoices/${invoiceId}/pay-paypal`).set(auth()).expect(201)).body;
     expect(url).toMatch(/^https:\/\/www\.sandbox\.paypal\.com\/checkoutnow\?token=/);
     const o = orders.get(orderIdFrom(url))!;
-    expect(o.purchase_units[0]).toMatchObject({ custom_id: invoiceId, amount: { currency_code: 'USD', value: '105.93' } });
+    expect(o.purchase_units[0]).toMatchObject({ custom_id: invoiceId, amount: { currency_code: 'USD', value: total } });
   });
 
   it('takes nothing while the payer has not approved', async () => {

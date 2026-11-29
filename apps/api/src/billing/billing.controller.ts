@@ -89,7 +89,7 @@ export class BillingController {
     const i = await this.db.raw.invoice.findFirst({ where: { id: parse(uuid, id), companyId: me.companyId! }, select: invoiceSelect });
     if (!i) throw notFound('Invoice');
     const company = await this.db.raw.company.findUniqueOrThrow({ where: { id: me.companyId! }, select: { name: true, legalName: true, taxId: true, billingEmail: true, billingAddress: true } });
-    return { ...view(i), company, cardPayments: cardPaymentsOn(), paypalPayments: paypalOn() };
+    return { ...view(i), company, cardPayments: cardPaymentsOn(), paypalPayments: paypalOn(), priceChanged: await this.priceChanged(i, me.companyId!) };
   }
 
   /** Pay by card: a Stripe Checkout page for exactly this invoice's total. The webhook marks it paid. */
@@ -100,6 +100,7 @@ export class BillingController {
     const i = await this.db.raw.invoice.findFirst({ where: { id: parse(uuid, id), companyId: me.companyId! }, select: invoiceSelect });
     if (!i) throw notFound('Invoice');
     if (i.status !== 'open') throw conflict('INVOICE_NOT_OPEN', 'This invoice is already settled');
+    await this.refuseIfPriceChanged(i, me.companyId!);
     const company = await this.db.raw.company.findUniqueOrThrow({ where: { id: me.companyId! }, select: { billingEmail: true } });
     const site = (process.env.WEB_ORIGIN?.split(',')[0] ?? 'http://localhost:3000').replace(/\/$/, '');
     const back = `${site}/subscription/invoices/${i.id}`;
@@ -134,8 +135,13 @@ export class BillingController {
     const companyId = me.companyId!;
     const plan = await this.db.raw.plan.findFirst({ where: { id: planId, isActive: true, priceCents: { gt: 0 } } });
     if (!plan) throw notFound('Plan');
-    const open = await this.db.raw.invoice.findFirst({ where: { companyId, planId, status: 'open' }, select: { id: true } });
-    if (open) return { id: open.id };
+    const open = await this.db.raw.invoice.findFirst({
+      where: { companyId, planId, status: 'open' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, planId: true, amountCents: true, taxRateBps: true, currency: true, status: true, paymentRef: true, slipUploadedAt: true },
+    });
+    // Reuse the unpaid invoice unless the price changed since; then issue a new one (the old one is voided below).
+    if (open && !(await this.priceChanged(open, companyId))) return { id: open.id };
 
     const company = await this.db.raw.company.findUniqueOrThrow({ where: { id: companyId }, select: { country: true } });
     const bps = planVatBps(company.country);
@@ -174,6 +180,28 @@ export class BillingController {
    * Only invoices from an earlier checkout are voided, and only while nothing points at a payment: not past due,
    * no transfer reported (slip), no card payment started. Anything else stays for the platform owner to decide.
    */
+  /**
+   * An unpaid plan invoice whose price no longer matches its plan (the owner changed the price or VAT since it was
+   * issued). Nobody may pay it at the old price; checkout issues a fresh one. Invoices someone already started paying
+   * (a reported payment) are left as they are.
+   */
+  private async priceChanged(i: { planId?: string | null; plan?: { id: string } | null; amountCents: number; taxRateBps: number; currency: string; status: string; paymentRef: string | null; slipUploadedAt: Date | null }, companyId: string) {
+    const planId = i.planId ?? i.plan?.id;
+    if (!planId || i.status !== 'open' || i.paymentRef || i.slipUploadedAt) return false;
+    const [plan, company] = await Promise.all([
+      this.db.raw.plan.findUnique({ where: { id: planId }, select: { priceCents: true, currency: true } }),
+      this.db.raw.company.findUniqueOrThrow({ where: { id: companyId }, select: { country: true } }),
+    ]);
+    if (!plan) return false;
+    return plan.priceCents !== i.amountCents || plan.currency !== i.currency || planVatBps(company.country) !== i.taxRateBps;
+  }
+
+  private async refuseIfPriceChanged(i: Parameters<BillingController['priceChanged']>[0], companyId: string) {
+    if (await this.priceChanged(i, companyId)) {
+      throw conflict('PRICE_CHANGED', 'The plan price has changed since this invoice was issued. Get an updated invoice on this page');
+    }
+  }
+
   private async voidEarlierCheckouts(companyId: string, keepId: string, actorId: string, ip?: string) {
     const candidates = await this.db.raw.invoice.findMany({
       where: { companyId, status: 'open', id: { not: keepId }, slipUploadedAt: null, paymentRef: null, dueAt: { gte: new Date() } },
@@ -182,11 +210,11 @@ export class BillingController {
     if (!candidates.length) return [];
     const ids = candidates.map((c) => c.id);
     const logs = await this.db.raw.auditLog.findMany({
-      where: { companyId, entityType: 'invoice', entityId: { in: ids }, action: { in: ['billing.checkout', 'billing.card_checkout'] } },
+      where: { companyId, entityType: 'invoice', entityId: { in: ids }, action: { in: ['billing.checkout', 'billing.card_checkout', 'billing.paypal_checkout'] } },
       select: { entityId: true, action: true },
     });
     const fromCheckout = new Set(logs.filter((l) => l.action === 'billing.checkout').map((l) => l.entityId));
-    const cardStarted = new Set(logs.filter((l) => l.action === 'billing.card_checkout').map((l) => l.entityId));
+    const cardStarted = new Set(logs.filter((l) => l.action === 'billing.card_checkout' || l.action === 'billing.paypal_checkout').map((l) => l.entityId));
     const voided: string[] = [];
     for (const c of candidates) {
       if (!fromCheckout.has(c.id) || cardStarted.has(c.id)) continue;
@@ -208,6 +236,7 @@ export class BillingController {
     const i = await this.db.raw.invoice.findFirst({ where: { id: parse(uuid, id), companyId: me.companyId! }, select: invoiceSelect });
     if (!i) throw notFound('Invoice');
     if (i.status !== 'open') throw conflict('INVOICE_NOT_OPEN', 'This invoice is already settled');
+    await this.refuseIfPriceChanged(i, me.companyId!);
     const site = (process.env.WEB_ORIGIN?.split(',')[0] ?? 'http://localhost:3000').replace(/\/$/, '');
     const back = `${site}/subscription/invoices/${i.id}`;
     let order: PaypalOrder;

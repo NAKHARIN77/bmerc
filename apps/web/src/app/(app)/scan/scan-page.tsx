@@ -21,25 +21,31 @@ export function ScanPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const looking = useRef(false);
+  // Bumped to start the camera again: the "Restart camera" button, or coming back to a page the browser kept.
+  const [attempt, setAttempt] = useState(0);
 
+  /** True when the device was found and the page is moving on; false lets the camera keep scanning. */
   const lookUp = useCallback(
-    async (raw: string) => {
+    async (raw: string): Promise<boolean> => {
       const code = raw.match(CODE)?.[0]?.toUpperCase();
       if (!code) {
         setError("That is not a BMERC label. The code looks like BMERC-7K3QX9MD.");
-        return;
+        return false;
       }
-      if (looking.current) return;
+      if (looking.current) return false;
       looking.current = true;
       setBusy(true);
       setError(null);
       try {
         const d = await api<{ id: string }>(`/devices/by-qr/${code}`);
-        router.replace(`/devices/${d.id}`);
+        // push (not replace) so Back returns here and the camera starts again for the next label.
+        router.push(`/devices/${d.id}`);
+        return true;
       } catch (e) {
         setError(errorMessage(e));
         looking.current = false;
         setBusy(false);
+        return false;
       }
     },
     [router],
@@ -57,6 +63,7 @@ export function ScanPage() {
     let stream: MediaStream | null = null;
     let frame = 0;
     let stopped = false;
+    let missed = "";
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
@@ -71,14 +78,22 @@ export function ScanPage() {
         ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
         const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
         const hit = jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" });
-        if (hit?.data && CODE.test(hit.data)) {
-          void lookUp(hit.data);
+        if (hit?.data && CODE.test(hit.data) && hit.data !== missed) {
+          // Pause while looking it up; on a miss (unknown or another company's label) keep scanning, and ignore
+          // that same label for a moment so the error stays readable.
+          void lookUp(hit.data).then((leaving) => {
+            if (leaving || stopped) return;
+            missed = hit.data;
+            setTimeout(() => (missed = ""), 3000);
+            frame = requestAnimationFrame(tick);
+          });
           return;
         }
       }
       frame = requestAnimationFrame(tick);
     };
 
+    looking.current = false;
     (async () => {
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error("no camera API");
@@ -87,6 +102,7 @@ export function ScanPage() {
         const v = video.current!;
         v.srcObject = stream;
         await v.play();
+        setBusy(false);
         setCamera("on");
         frame = requestAnimationFrame(tick);
       } catch {
@@ -99,7 +115,28 @@ export function ScanPage() {
       cancelAnimationFrame(frame);
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [fromUrl, lookUp]);
+  }, [fromUrl, lookUp, attempt]);
+
+  // Phones may keep this page in memory and show it again with the camera already stopped (Back button, or
+  // switching apps). Start it again when the page comes back.
+  useEffect(() => {
+    if (fromUrl) return;
+    const again = () => {
+      const live = (video.current?.srcObject as MediaStream | null)?.getVideoTracks().some((t) => t.readyState === "live");
+      if (!live) {
+        setCamera("starting");
+        setAttempt((n) => n + 1);
+      }
+    };
+    const onShow = (e: PageTransitionEvent) => e.persisted && again();
+    const onVisible = () => document.visibilityState === "visible" && again();
+    window.addEventListener("pageshow", onShow);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("pageshow", onShow);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [fromUrl]);
 
   return (
     <>
@@ -130,6 +167,18 @@ export function ScanPage() {
             )}
             {camera === "on" && <span className="pointer-events-none absolute inset-x-0 bottom-3 text-sm text-white drop-shadow">{busy ? "Found it. Opening…" : "Camera on: point at the QR label"}</span>}
           </div>
+          {!fromUrl && (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setError(null);
+                setCamera("starting");
+                setAttempt((n) => n + 1);
+              }}
+            >
+              Restart camera
+            </Button>
+          )}
         </Card>
         <Card>
           <div className="mb-2 text-xs text-muted">Camera not working? Type the code instead.</div>
