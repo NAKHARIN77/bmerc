@@ -45,7 +45,7 @@ const NAV: Array<{ group: string; items: NavItem[] }> = [
     items: [
       { label: "Part requests", href: "/stock/requests", icon: "box", roles: [...ADMIN, "stock_keeper", "head_technician"], badge: "partRequests" },
       // Stock keepers work in stock every day. Company admins get it too: in a small company the admin keeps the stock.
-      { label: "Stock", href: "/stock", icon: "list", roles: ["company_admin", "stock_keeper"] },
+      { label: "Stock", href: "/stock", icon: "list", roles: ["company_admin", "site_manager", "stock_keeper"] },
       // One click to the parts list: add, edit or delete a part (and the miner models it fits) when a customer sends one that is not listed.
       { label: "Parts", href: "/parts", icon: "box", roles: ["company_admin", "stock_keeper"], also: ["/miner-models"] },
     ],

@@ -147,9 +147,12 @@ export function BoardPage() {
                 Technician job cards
               </ButtonLink>
             )}
-            <ButtonLink href={canAssign ? "/jobs/new" : "/scan"} variant="secondary">
-              + New Diagnosis / Scan Ticket
-            </ButtonLink>
+            {/* Technicians can't open jobs, so they only get Scan Miner QR. */}
+            {canAssign && (
+              <ButtonLink href="/jobs/new" variant="secondary">
+                + New Diagnosis / Scan Ticket
+              </ButtonLink>
+            )}
             <ButtonLink href="/scan">Scan Miner QR</ButtonLink>
           </>
         }
