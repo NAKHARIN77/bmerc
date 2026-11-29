@@ -6,7 +6,7 @@ import { api, errorMessage } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
 import { useApi } from "@/lib/use-api";
 import { useSession } from "@/lib/session";
-import type { PartDetail } from "@/lib/types";
+import type { MinerModel, PartDetail } from "@/lib/types";
 import { NoAccess } from "@/components/app-shell";
 import { Alert, Button, ButtonLink, CellLink, ErrorState, Kpi, KpiRow, Loading, PageHeader, SectionTitle, Table } from "@/components/ui";
 
@@ -16,6 +16,7 @@ export function PartPage() {
   const { id } = useParams<{ id: string }>();
   const { me, can } = useSession();
   const part = useApi<PartDetail>(me.role ? `/parts/${id}` : null);
+  const models = useApi<MinerModel[]>(me.role ? "/miner-models" : null);
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +39,8 @@ export function PartPage() {
   const p = part.data;
   const total = p.stock.reduce((a, s) => a + s.qty, 0);
   const low = p.stock.some((s) => s.belowMin);
+  const modelName = new Map((models.data ?? []).map((m) => [m.id, m.name]));
+  const fits = p.modelIds.map((mid) => modelName.get(mid)).filter(Boolean).join(", ");
 
   async function remove() {
     if (!window.confirm(`Delete ${p.name} (${p.sku}) from the parts catalog?`)) return;
@@ -72,6 +75,10 @@ export function PartPage() {
         }
       />
       {error && <Alert>{error}</Alert>}
+      <p className="-mt-2 mb-4 text-sm text-muted">
+        <span className="font-medium text-ink">Category:</span> {p.category ?? "—"} · <span className="font-medium text-ink">Fits:</span>{" "}
+        {p.modelIds.length === 0 ? "Any model" : models.data ? fits || "—" : "…"}
+      </p>
       <KpiRow>
         <Kpi label="Total stock" value={total} caption={me.siteIds === null ? "All sites" : "Your sites"} />
         <Kpi label="Minimum" value={p.minQty} caption="Required level" tone="info" />

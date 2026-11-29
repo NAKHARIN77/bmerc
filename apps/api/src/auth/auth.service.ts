@@ -132,7 +132,9 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user || !user.isActive) return;
     const token = await this.createToken(user.id, 'password_reset', RESET_TTL_MS);
-    await this.mail.send({
+    // Sent in the background: waiting for the mail server took seconds, and answering slower for a registered
+    // email than for an unknown one would reveal which emails have accounts. send() logs its own failures.
+    void this.mail.send({
       to: user.email,
       subject: 'Reset your BMERC password',
       text:
