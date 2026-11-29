@@ -1,6 +1,6 @@
 "use client";
 
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
@@ -79,6 +79,23 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
   const card = useConfirmingCard(i.status === "open", reload);
   const paypal = usePaypalReturn(i.status === "open", i.id, reload, setError);
   const replaced = useSearchParams().get("replaced");
+  const router = useRouter();
+  const [refreshing, setRefreshing] = useState(false);
+  const stale = !!i.priceChanged;
+
+  /** The plan price changed since this invoice was issued: checkout again for an invoice at today's price. */
+  async function getUpdatedInvoice() {
+    if (!i.plan) return;
+    setRefreshing(true);
+    setError(null);
+    try {
+      const r = await api<{ id: string }>("/billing/checkout", { method: "POST", body: { planId: i.plan.id } });
+      router.push(`/subscription/invoices/${r.id}?${new URLSearchParams({ replaced: i.number })}`);
+    } catch (e) {
+      setError(errorMessage(e));
+      setRefreshing(false);
+    }
+  }
 
   async function payWithPaypal() {
     setPaypalBusy(true);
@@ -159,18 +176,26 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
               <Alert>{error}</Alert>
             </div>
           )}
+          {stale && (
+            <div className="mb-4 flex max-w-[720px] flex-wrap items-center justify-between gap-3 rounded-lg bg-[#fff5e0] px-4 py-3 text-sm">
+              <span className="font-medium text-warn">The {i.plan?.name ?? ""} plan price has changed since this invoice was issued. Get an updated invoice to pay today&apos;s price.</span>
+              <Button busy={refreshing} onClick={getUpdatedInvoice}>
+                Get updated invoice
+              </Button>
+            </div>
+          )}
           <div className="grid gap-4 md:grid-cols-3">
             <Card className={i.cardPayments ? "" : "opacity-70"}>
               <b className="text-base">Credit or debit card</b>
               <p className="mb-4 mt-2 leading-relaxed text-muted">Pay {money(i.totalCents, i.currency)} on Stripe&apos;s secure page. Your plan starts as soon as the payment goes through.</p>
-              <Button className="w-full" icon="lock" busy={cardBusy} disabled={!i.cardPayments} onClick={payByCard}>
+              <Button className="w-full" icon="lock" busy={cardBusy} disabled={!i.cardPayments || stale} onClick={payByCard}>
                 {i.cardPayments ? "Pay by card" : "Available soon"}
               </Button>
             </Card>
             <Card className={i.paypalPayments ? "" : "opacity-70"}>
               <b className="text-base">PayPal</b>
               <p className="mb-4 mt-2 leading-relaxed text-muted">Pay {money(i.totalCents, i.currency)} with your PayPal account, or a card through PayPal. Your plan starts when you finish.</p>
-              <Button className="w-full" busy={paypalBusy || paypal === "capturing"} disabled={!i.paypalPayments || paypal === "pending"} onClick={payWithPaypal}>
+              <Button className="w-full" busy={paypalBusy || paypal === "capturing"} disabled={!i.paypalPayments || paypal === "pending" || stale} onClick={payWithPaypal}>
                 {i.paypalPayments ? "Pay with PayPal" : "Available soon"}
               </Button>
             </Card>

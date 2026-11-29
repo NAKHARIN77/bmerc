@@ -4,12 +4,14 @@ import { MinerSpec } from "@/components/miner-spec";
 import { WorkTypeField } from "@/components/work-type";
 import { JOB_STATUS_LABEL, type JobStatus } from "@bmerc/shared";
 import { useParams, useSearchParams } from "next/navigation";
+import { useState } from "react";
+import { api, errorMessage } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { useSession } from "@/lib/session";
 import { fmtDateTime } from "@/lib/format";
-import type { ComponentResult, JobDetail } from "@/lib/types";
+import type { Assignee, ComponentResult, JobDetail } from "@/lib/types";
 import { StatusChip } from "@/components/chips";
-import { Alert, ButtonLink, Card, Chip, ErrorState, Facts, Loading, PageHeader, Table } from "@/components/ui";
+import { Alert, ButtonLink, Card, Chip, ErrorState, Facts, Loading, PageHeader, Select, Table } from "@/components/ui";
 
 // Prototype timeline: ● for steps reached, ○ (muted) for the rest.
 const STEPS = ["Intake", "Diagnosis", "Repair", "QC test", "Ready for release"] as const;
@@ -84,7 +86,7 @@ export function JobPage() {
                 ["Hashrate", j.device.hashrateTh ? `${Number(j.device.hashrateTh)} TH/s` : "—"],
                 ["Status", <StatusChip key="s" status={j.status} />],
                 ["Reported fault", j.reportedFault ?? "—"],
-                ["Technician", j.assignee?.fullName ?? "Unassigned"],
+                ["Technician", <TechnicianField key="t" job={j} onSaved={job.reload} />],
                 [
                   "Work type",
                   <WorkTypeField
@@ -205,5 +207,49 @@ function InvoiceCard({ job: j }: { job: JobDetail }) {
         {inv ? <ButtonLink href={`/repair-invoices/${inv.id}`}>Open invoice</ButtonLink> : <ButtonLink href={`/jobs/${j.id}/invoice`}>Create invoice</ButtonLink>}
       </div>
     </Card>
+  );
+}
+
+/**
+ * Who holds the job. Admins, site managers and head technicians can hand it to someone else until it passes QC,
+ * or take it back to the queue while it is still To Do (a job in progress must stay with someone).
+ */
+function TechnicianField({ job: j, onSaved }: { job: JobDetail; onSaved: () => void }) {
+  const editable = j.can.assign && ["todo", "in_repair", "waiting_parts"].includes(j.status);
+  const people = useApi<Assignee[]>(editable ? `/jobs/assignees?siteId=${j.site.id}` : null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!editable) return <>{j.assignee?.fullName ?? "Unassigned"}</>;
+
+  const options = [...(people.data ?? [])];
+  // Keep the current holder in the list even if they are no longer at this site.
+  const holder = j.assignee;
+  if (holder && !options.some((p) => p.id === holder.id)) options.unshift({ id: holder.id, fullName: holder.fullName, role: null, teamId: null, team: null, openJobs: 0 });
+
+  async function change(value: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/jobs/${j.id}/assign`, { method: "POST", body: { assigneeId: value || null } });
+      onSaved();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <span className="block">
+      <Select aria-label="Technician" className="h-9 !w-auto min-w-[200px]" value={j.assignee?.id ?? ""} disabled={busy || !people.data} onChange={(e) => void change(e.target.value)}>
+        {(j.status === "todo" || !j.assignee) && <option value="">Unassigned</option>}
+        {options.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.fullName}
+          </option>
+        ))}
+      </Select>
+      {error && <span className="mt-1 block text-xs font-normal text-danger">{error}</span>}
+    </span>
   );
 }

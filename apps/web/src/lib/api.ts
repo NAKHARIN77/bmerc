@@ -44,6 +44,12 @@ async function sessionExpired() {
   window.location.assign(`/login?next=${encodeURIComponent(next)}`);
 }
 
+/**
+ * Fired on window after any successful change (POST, PATCH, PUT, DELETE), so every list and counter on screen
+ * fetches again: a badge or total updates as soon as someone acts, without reloading the page.
+ */
+export const DATA_CHANGED = "bmerc:data-changed";
+
 interface Options {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
@@ -67,6 +73,10 @@ export async function api<T>(path: string, opts: Options = {}, retried = false):
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { code?: string; message?: string; details?: unknown };
     throw new ApiError(res.status, body.code ?? "ERROR", body.message ?? res.statusText, body.details);
+  }
+  if ((opts.method ?? "GET") !== "GET" && !path.startsWith("/auth/") && typeof window !== "undefined") {
+    // After this call's caller has its result (next tick), so its own navigation or reload goes first.
+    setTimeout(() => window.dispatchEvent(new Event(DATA_CHANGED)), 0);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
