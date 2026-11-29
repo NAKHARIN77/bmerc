@@ -99,8 +99,8 @@ describe('Plan billing: checkout, report a transfer, owner confirms (e2e)', () =
     expect(second.voided).toHaveLength(1);
     expect((await db.invoice.findUniqueOrThrow({ where: { id: first.id } })).status).toBe('void');
 
-    // Once a transfer is reported on the Pro invoice, switching back to Basic must leave it alone.
-    await http().post(`/api/v1/billing/invoices/${second.id}/notify`).set(as(RAYONG)).send({ method: 'bank_transfer', reference: 'KBank 1' }).expect(201);
+    // An invoice someone has started paying (here: a payment reported earlier) is left alone when switching back to Basic.
+    await db.invoice.update({ where: { id: second.id }, data: { paymentRef: 'Bank transfer · KBank 1', slipUploadedAt: new Date() } });
     const third = (await http().post('/api/v1/billing/checkout').set(as(RAYONG)).send({ planId: basic.id }).expect(201)).body;
     made.push(third.id);
     expect(third.voided).toEqual([]);
@@ -120,11 +120,13 @@ describe('Plan billing: checkout, report a transfer, owner confirms (e2e)', () =
     expect(inv).toMatchObject({ amountCents: pro.priceCents, taxCents: Math.round(pro.priceCents * 0.07), status: 'open', reported: false });
     await http().get(`/api/v1/billing/invoices/${a.id}`).set(as(ADMIN)).expect(404); // another company's invoice
 
-    await http().post(`/api/v1/billing/invoices/${a.id}/notify`).set(as(RAYONG)).send({ method: 'bank_transfer', reference: 'KBank 8812' }).expect(201);
+    // BMERC takes no bank transfers any more: the old "I have sent the payment" route is gone.
+    await http().post(`/api/v1/billing/invoices/${a.id}/notify`).set(as(RAYONG)).send({ method: 'bank_transfer', reference: 'KBank 8812' }).expect(404);
     const pending = (await http().get('/api/v1/platform/invoices?status=open').set(as(OWNER)).expect(200)).body.items;
-    expect(pending.find((p: { id: string }) => p.id === a.id)).toMatchObject({ paymentRef: 'Bank transfer · KBank 8812' });
+    expect(pending.find((p: { id: string }) => p.id === a.id)).toBeTruthy();
 
-    await http().post(`/api/v1/platform/invoices/${a.id}/mark-paid`).set(as(OWNER)).send({ paymentRef: 'Bank transfer KBank 8812' }).expect(201);
+    // The platform owner can still settle an invoice by hand (e.g. a PayPal payment PayPal held for review).
+    await http().post(`/api/v1/platform/invoices/${a.id}/mark-paid`).set(as(OWNER)).send({ paymentRef: 'PayPal 9AB12345' }).expect(201);
     const after = await db.subscription.findUniqueOrThrow({ where: { companyId: before.companyId }, select: { planId: true, status: true } });
     expect(after).toEqual({ planId: pro.id, status: 'active' });
   });

@@ -1,20 +1,20 @@
 "use client";
 
 import { useParams, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { useSession } from "@/lib/session";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { money, vatText, type BillingInvoice } from "@/lib/billing";
 import { NoAccess } from "@/components/app-shell";
-import { Alert, Button, ButtonLink, Card, ErrorState, Facts, Input, Loading, PageHeader, Table } from "@/components/ui";
+import { Alert, Button, ButtonLink, Card, ErrorState, Facts, Loading, PageHeader, Table } from "@/components/ui";
 import { InvoiceStatus } from "../../invoice-status";
 
 /**
  * One plan invoice. Open: prototype "Choose a payment method". Paid: prototype "Receipt".
- * Card: Stripe Checkout (Stripe's own page), confirmed by Stripe's webhook. Bank transfer: reported here and
- * confirmed by BMERC. PayPal and Bitcoin are not connected yet.
+ * Card: Stripe Checkout (Stripe's own page), confirmed by Stripe's webhook. PayPal: approved on PayPal's page,
+ * then captured here when the payer comes back. BMERC takes no bank transfers. Bitcoin is not connected yet.
  */
 export function InvoicePage() {
   const { id } = useParams<{ id: string }>();
@@ -43,13 +43,54 @@ function useConfirmingCard(open: boolean, reload: () => void) {
   return { returned, waiting };
 }
 
+type PaypalState = "idle" | "capturing" | "pending" | "not_paid" | "cancelled";
+
+/**
+ * Back from PayPal with ?paypal=return&token=<order id>: capture the order once. PayPal sends the payer to
+ * ?paypal=cancel when they give up, and nothing is taken then.
+ */
+function usePaypalReturn(open: boolean, invoiceId: string, reload: () => void, setError: (e: string | null) => void): PaypalState {
+  const params = useSearchParams();
+  const back = params.get("paypal");
+  const orderId = params.get("token");
+  const started = useRef(false);
+  const [state, setState] = useState<PaypalState>(back === "cancel" ? "cancelled" : "idle");
+  useEffect(() => {
+    if (back !== "return" || !orderId || !open || started.current) return;
+    started.current = true;
+    setState("capturing");
+    api<{ status: "paid" | "pending" | "not_paid" }>(`/billing/invoices/${invoiceId}/paypal-capture`, { method: "POST", body: { orderId } })
+      .then((r) => {
+        if (r.status === "paid") reload();
+        else setState(r.status);
+      })
+      .catch((e) => {
+        setError(errorMessage(e));
+        setState("idle");
+      });
+  }, [back, orderId, open, invoiceId, reload, setError]);
+  return state;
+}
+
 function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
-  const [ref, setRef] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [paypalBusy, setPaypalBusy] = useState(false);
   const [cardBusy, setCardBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const card = useConfirmingCard(i.status === "open", reload);
+  const paypal = usePaypalReturn(i.status === "open", i.id, reload, setError);
   const replaced = useSearchParams().get("replaced");
+
+  async function payWithPaypal() {
+    setPaypalBusy(true);
+    setError(null);
+    try {
+      const { url } = await api<{ url: string }>(`/billing/invoices/${i.id}/pay-paypal`, { method: "POST" });
+      window.location.href = url; // PayPal's page; it sends the person back here afterwards
+    } catch (e) {
+      setError(errorMessage(e));
+      setPaypalBusy(false);
+    }
+  }
 
   async function payByCard() {
     setCardBusy(true);
@@ -68,19 +109,6 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
     </ButtonLink>
   );
 
-  async function notify() {
-    setBusy(true);
-    setError(null);
-    try {
-      await api(`/billing/invoices/${i.id}/notify`, { method: "POST", body: { method: "bank_transfer", reference: ref.trim() } });
-      reload();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <>
       <PageHeader title="Choose a payment method" subtitle={`Invoice ${i.number} · ${i.plan?.name ?? ""} plan · ${money(i.totalCents, i.currency)}`} actions={back} />
@@ -95,6 +123,20 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
             {card.waiting
               ? "Thank you. Stripe is confirming your card payment; this page updates by itself in a few seconds."
               : "We have not received Stripe's confirmation yet. If your card was charged, the invoice updates shortly; you can also contact BMERC."}
+          </Alert>
+        </div>
+      )}
+      {paypal !== "idle" && i.status === "open" && (
+        <div className="mb-4 max-w-[720px]">
+          <Alert tone={paypal === "cancelled" || paypal === "not_paid" ? "neutral" : "warn"}>
+            {
+              {
+                capturing: "Thank you. Confirming your PayPal payment…",
+                pending: "PayPal is reviewing this payment. The invoice updates when PayPal releases it; you do not need to pay again.",
+                not_paid: "PayPal has not taken this payment. Choose a way to pay below.",
+                cancelled: "You left PayPal before paying. Nothing was charged.",
+              }[paypal]
+            }
           </Alert>
         </div>
       )}
@@ -125,36 +167,21 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
                 {i.cardPayments ? "Pay by card" : "Available soon"}
               </Button>
             </Card>
-            {[
-              ["PayPal", "Log in to PayPal or use a linked card"],
-              ["Bitcoin (crypto)", "Send a supported coin to a wallet address"],
-            ].map(([t, d]) => (
-              <Card key={t} className="opacity-70">
-                <b className="text-base">{t}</b>
-                <p className="mb-4 mt-2 leading-relaxed text-muted">{d}</p>
-                <Button className="w-full" disabled>
-                  Available soon
-                </Button>
-              </Card>
-            ))}
-          </div>
-          <Card className="mt-4 max-w-[720px]">
-            <b className="text-base">Bank transfer</b>
-            <p className="mt-2 leading-relaxed text-muted">
-              Transfer <b className="text-ink">{money(i.totalCents, i.currency)}</b> and write <b className="text-ink">{i.number}</b> as the payment note. Then enter the bank
-              reference below. BMERC confirms the payment and your plan starts.
-            </p>
-            <p className="mt-2 text-xs text-muted">BMERC&apos;s bank account details are shown on the invoice email (email sending is being set up).</p>
-            <label htmlFor="ref" className="mb-1.5 mt-4 block text-xs font-medium text-muted">
-              Bank reference or transfer slip number
-            </label>
-            <Input id="ref" value={ref} onChange={(e) => setRef(e.target.value)} placeholder="e.g. KBank 2026-11-23 10:42 ref 8812" />
-            <div className="mt-3 flex justify-end">
-              <Button busy={busy} disabled={ref.trim().length < 3} onClick={notify}>
-                I have sent the payment
+            <Card className={i.paypalPayments ? "" : "opacity-70"}>
+              <b className="text-base">PayPal</b>
+              <p className="mb-4 mt-2 leading-relaxed text-muted">Pay {money(i.totalCents, i.currency)} with your PayPal account, or a card through PayPal. Your plan starts when you finish.</p>
+              <Button className="w-full" busy={paypalBusy || paypal === "capturing"} disabled={!i.paypalPayments || paypal === "pending"} onClick={payWithPaypal}>
+                {i.paypalPayments ? "Pay with PayPal" : "Available soon"}
               </Button>
-            </div>
-          </Card>
+            </Card>
+            <Card className="opacity-70">
+              <b className="text-base">Bitcoin (crypto)</b>
+              <p className="mb-4 mt-2 leading-relaxed text-muted">Send a supported coin to a wallet address</p>
+              <Button className="w-full" disabled>
+                Available soon
+              </Button>
+            </Card>
+          </div>
         </>
       )}
       <Card className="mt-4 max-w-[720px]">
