@@ -406,6 +406,7 @@ model Job {
   invoice     JobInvoice?
 
   partRequests PartRequest[]
+  chipMaps     JobChipMap[]
 
   @@unique([companyId, number])
   @@index([companyId, status])
@@ -755,4 +756,30 @@ model PartRequest {
   @@index([companyId, status])
   @@index([jobId])
   @@map("part_requests")
+}
+
+// Chip map of one hashboard worked on in a job: which ASIC chips were bad, replaced or suspect.
+// The board layout comes from the TAAS board design catalog (TAAS partner API) and is copied into `layout`
+// when the map is created, so the map still shows what the technician saw if TAAS later edits or retires the design.
+model JobChipMap {
+  id            String   @id @default(uuid()) @db.Uuid
+  companyId     String   @map("company_id") @db.Uuid
+  jobId         String   @map("job_id") @db.Uuid
+  label         String // e.g. "Hashboard 1"
+  boardSerialNo String?  @map("board_serial_no")
+  taasDesignId  String   @map("taas_design_id") @db.Uuid
+  designVersion Int      @map("design_version")
+  designName    String   @map("design_name")
+  layout        Json // { grid: { cols, rows }, chips: [{ num, col, row }], tempSensors: [...] } from TAAS
+  chipStatus    Json     @default("{}") @map("chip_status") // { "<chip num>": "bad" | "replaced" | "suspect" }; missing = OK
+  note          String?
+  createdById   String   @map("created_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId])
+  @@index([companyId, boardSerialNo])
+  @@map("job_chip_maps")
 }

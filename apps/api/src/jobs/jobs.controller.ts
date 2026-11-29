@@ -175,6 +175,7 @@ export class JobsController {
         tests: { select: { id: true, testedOn: true, testedById: true, workDone: true, results: true, passed: true, createdAt: true }, orderBy: { createdAt: 'desc' } },
         qrPrintLogs: { select: { id: true, printedBy: true, copies: true, printedAt: true }, orderBy: { id: 'desc' } },
         invoice: { select: { id: true, number: true, status: true, currency: true, totalCents: true, paidCents: true } },
+        chipMaps: { select: { id: true, label: true, boardSerialNo: true, taasDesignId: true, designVersion: true, designName: true, layout: true, chipStatus: true, note: true, updatedAt: true }, orderBy: { createdAt: 'asc' } },
       },
     });
     if (!job) throw notFound('Job');

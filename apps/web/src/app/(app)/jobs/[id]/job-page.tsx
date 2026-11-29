@@ -2,6 +2,7 @@
 
 import { MinerSpec } from "@/components/miner-spec";
 import { WorkTypeField } from "@/components/work-type";
+import { ChipMapsCard } from "@/components/chip-map";
 import { JOB_STATUS_LABEL, type JobStatus } from "@bmerc/shared";
 import { useParams, useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -182,6 +183,7 @@ export function JobPage() {
           />
         </div>
       </Card>
+      <ChipMapsCard job={j} onSaved={job.reload} />
       {j.can.bill && <InvoiceCard job={j} />}
     </>
   );
