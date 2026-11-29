@@ -43,6 +43,7 @@ export function Dashboard() {
         }
       />
       {can("company_admin") && <SetupReminder />}
+      {can("company_admin", "site_manager", "stock_keeper") && <IncomingTransfers />}
       <Counts />
       <div className={`mb-5 grid gap-4 ${can("company_admin") ? "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" : ""}`}>
         <NeedsAttention />
@@ -216,6 +217,24 @@ function JobCards() {
 }
 
 /** New companies: a nudge to the setup wizard until the first site exists. */
+/** Parts sent from another site that this user's site must confirm, so transfers don't sit in transit unnoticed. */
+function IncomingTransfers() {
+  const list = useApi<Array<{ canReceive: boolean }>>("/stock/transfers?status=in_transit");
+  const n = list.data?.filter((t) => t.canReceive).length ?? 0;
+  if (n === 0) return null;
+  return (
+    <Card className="mb-4 flex flex-wrap items-center justify-between gap-3 !bg-[#fff5e0]">
+      <div>
+        <b className="text-base text-navy">
+          Parts on the way: {n} {n === 1 ? "transfer" : "transfers"}
+        </b>
+        <p className="mt-1 text-sm text-muted">Another site sent parts to your site. Confirm when they arrive so they count in your stock.</p>
+      </div>
+      <ButtonLink href="/stock/transfers">Confirm received</ButtonLink>
+    </Card>
+  );
+}
+
 function SetupReminder() {
   const sites = useApi<Array<{ id: string }>>("/sites");
   if (!sites.data || sites.data.length > 0) return null;
