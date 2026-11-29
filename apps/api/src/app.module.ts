@@ -16,9 +16,10 @@ import { PlatformModule } from './platform/platform.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { BillingModule } from './billing/billing.module.js';
 import { MinerModelsModule } from './miner-models/miner-models.module.js';
+import { ChipMapsModule } from './chip-maps/chip-maps.module.js';
 
 @Module({
-  imports: [PrismaModule, AuthModule, CompanyModule, UsersModule, CustomersModule, SitesModule, TeamsModule, PartsModule, JobsModule, StockModule, DevicesModule, PlatformModule, ReportsModule, BillingModule, MinerModelsModule],
+  imports: [PrismaModule, AuthModule, CompanyModule, UsersModule, CustomersModule, SitesModule, TeamsModule, PartsModule, JobsModule, StockModule, DevicesModule, PlatformModule, ReportsModule, BillingModule, MinerModelsModule, ChipMapsModule],
   controllers: [AppController],
 })
 export class AppModule {}
