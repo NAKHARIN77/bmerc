@@ -12,14 +12,18 @@ import { AllowSuspended, CurrentUser, Roles } from '../auth/decorators.js';
 import type { AuthUser } from '../auth/auth-user.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { cardPaymentsOn, stripe } from './stripe.js';
+import { approveUrl, captureOrder, createOrder, getOrder, PaypalError, paypalOn, toValue, type PaypalCapture, type PaypalOrder } from './paypal.js';
+import { settleInvoice } from './settle.js';
 
 // Company side of plan billing (prototype Subscription, Checkout, Choose payment method, Receipt).
-// Two ways to pay: report a bank transfer (the platform owner confirms it in Pending payments), or pay by card
-// through Stripe Checkout when STRIPE_SECRET_KEY is set (the Stripe webhook confirms it). Paying an invoice
-// for another plan moves the company to it.
+// Two ways to pay, both confirmed without the platform owner: card through Stripe Checkout when
+// STRIPE_SECRET_KEY is set (the Stripe webhook confirms it), and PayPal Checkout when PAYPAL_CLIENT_ID and
+// PAYPAL_CLIENT_SECRET are set (captured when the payer comes back). BMERC takes no bank transfers; the owner
+// can still mark an invoice paid by hand in Pending payments. Paying an invoice for another plan moves the
+// company to it.
 
 const CheckoutBody = z.object({ planId: z.uuid() });
-const NotifyBody = z.object({ method: z.enum(['bank_transfer']), reference: z.string().trim().min(3).max(200) });
+const CaptureBody = z.object({ orderId: z.string().trim().regex(/^[A-Z0-9]{5,40}$/i, 'Not a PayPal order id') });
 const DAY = 86_400_000;
 
 const invoiceSelect = {
@@ -62,6 +66,7 @@ export class BillingController {
       plans,
       creditWeights: limits.creditWeights, // the weights this company bought
       cardPayments: cardPaymentsOn(),
+      paypalPayments: paypalOn(),
       usage: {
         creditsThisMonth: { used: usage.creditsThisMonth, limit: limits.maxJobsPerMonth },
         sites: { used: usage.sites, limit: limits.maxSites },
@@ -84,14 +89,14 @@ export class BillingController {
     const i = await this.db.raw.invoice.findFirst({ where: { id: parse(uuid, id), companyId: me.companyId! }, select: invoiceSelect });
     if (!i) throw notFound('Invoice');
     const company = await this.db.raw.company.findUniqueOrThrow({ where: { id: me.companyId! }, select: { name: true, legalName: true, taxId: true, billingEmail: true, billingAddress: true } });
-    return { ...view(i), company, cardPayments: cardPaymentsOn() };
+    return { ...view(i), company, cardPayments: cardPaymentsOn(), paypalPayments: paypalOn() };
   }
 
   /** Pay by card: a Stripe Checkout page for exactly this invoice's total. The webhook marks it paid. */
   @Post('invoices/:id/pay-card')
   async payCard(@CurrentUser() me: AuthUser, @Param('id') id: string, @Req() req: Request) {
     const s = stripe();
-    if (!s) throw new ApiError(HttpStatus.SERVICE_UNAVAILABLE, 'CARD_PAYMENTS_OFF', 'Card payments are not set up yet. Pay by bank transfer');
+    if (!s) throw new ApiError(HttpStatus.SERVICE_UNAVAILABLE, 'CARD_PAYMENTS_OFF', 'Card payments are not set up yet. Pay with PayPal');
     const i = await this.db.raw.invoice.findFirst({ where: { id: parse(uuid, id), companyId: me.companyId! }, select: invoiceSelect });
     if (!i) throw notFound('Invoice');
     if (i.status !== 'open') throw conflict('INVOICE_NOT_OPEN', 'This invoice is already settled');
@@ -196,15 +201,99 @@ export class BillingController {
     return voided;
   }
 
-  /** "I have sent the payment": the transfer reference goes to the platform owner's Pending payments. */
-  @Post('invoices/:id/notify')
-  async notify(@CurrentUser() me: AuthUser, @Param('id') id: string, @Body() body: unknown, @Req() req: Request) {
-    const b = parse(NotifyBody, body);
-    const i = await this.db.raw.invoice.findFirst({ where: { id: parse(uuid, id), companyId: me.companyId! }, select: { id: true, status: true } });
+  /** Pay with PayPal: a PayPal order for exactly this invoice's total. The payer approves it on PayPal's page. */
+  @Post('invoices/:id/pay-paypal')
+  async payPaypal(@CurrentUser() me: AuthUser, @Param('id') id: string, @Req() req: Request) {
+    if (!paypalOn()) throw new ApiError(HttpStatus.SERVICE_UNAVAILABLE, 'PAYPAL_OFF', 'PayPal payments are not set up yet');
+    const i = await this.db.raw.invoice.findFirst({ where: { id: parse(uuid, id), companyId: me.companyId! }, select: invoiceSelect });
     if (!i) throw notFound('Invoice');
     if (i.status !== 'open') throw conflict('INVOICE_NOT_OPEN', 'This invoice is already settled');
-    await this.db.raw.invoice.update({ where: { id: i.id }, data: { paymentRef: `Bank transfer · ${b.reference}`, slipUploadedAt: new Date() } });
-    await this.audit.log({ companyId: me.companyId, actorUserId: me.id, action: 'billing.payment_reported', entityType: 'invoice', entityId: i.id, after: b, ip: req.ip });
-    return { ok: true };
+    const site = (process.env.WEB_ORIGIN?.split(',')[0] ?? 'http://localhost:3000').replace(/\/$/, '');
+    const back = `${site}/subscription/invoices/${i.id}`;
+    let order: PaypalOrder;
+    try {
+      order = await createOrder({
+        invoiceId: i.id,
+        description: `BMERC ${i.plan?.name ?? 'plan'} · ${i.number}`,
+        currency: i.currency,
+        cents: i.amountCents + i.taxCents,
+        returnUrl: `${back}?paypal=return`,
+        cancelUrl: `${back}?paypal=cancel`,
+      });
+    } catch (e) {
+      throw this.paypalDown(e);
+    }
+    const url = approveUrl(order);
+    if (!url) throw new ApiError(HttpStatus.BAD_GATEWAY, 'PAYPAL_ERROR', 'PayPal did not return a payment page. Try again');
+    await this.audit.log({ companyId: me.companyId, actorUserId: me.id, action: 'billing.paypal_checkout', entityType: 'invoice', entityId: i.id, after: { order: order.id }, ip: req.ip });
+    return { url };
+  }
+
+  /**
+   * Back from PayPal: capture the approved order and settle the invoice. The order must be for this invoice and
+   * its exact total. Safe to call again: a paid invoice answers paid, and a captured order is not captured twice.
+   */
+  @Post('invoices/:id/paypal-capture')
+  async capturePaypal(@CurrentUser() me: AuthUser, @Param('id') id: string, @Body() body: unknown, @Req() req: Request) {
+    if (!paypalOn()) throw new ApiError(HttpStatus.SERVICE_UNAVAILABLE, 'PAYPAL_OFF', 'PayPal payments are not set up yet');
+    const { orderId } = parse(CaptureBody, body);
+    const i = await this.db.raw.invoice.findFirst({
+      where: { id: parse(uuid, id), companyId: me.companyId! },
+      select: { id: true, status: true, amountCents: true, taxCents: true, currency: true },
+    });
+    if (!i) throw notFound('Invoice');
+    if (i.status === 'paid') return { status: 'paid' };
+    if (i.status !== 'open') throw conflict('INVOICE_NOT_OPEN', 'This invoice was cancelled');
+    const want = { currency: i.currency.toUpperCase(), value: toValue(i.amountCents + i.taxCents) };
+    const mismatch = async (got: unknown) => {
+      await this.audit.log({ companyId: me.companyId, action: 'billing.paypal_amount_mismatch', entityType: 'invoice', entityId: i.id, after: { order: orderId, expected: want, got } });
+      return conflict('PAYPAL_AMOUNT_MISMATCH', 'The PayPal payment does not match this invoice. Contact BMERC');
+    };
+
+    let order: PaypalOrder;
+    try {
+      order = await getOrder(orderId);
+    } catch (e) {
+      if (e instanceof PaypalError && e.status === 404) throw notFound('PayPal payment');
+      throw this.paypalDown(e);
+    }
+    const unit = order.purchase_units?.[0];
+    if (unit?.custom_id !== i.id) throw notFound('PayPal payment'); // an order for another invoice
+    if (unit.amount?.currency_code !== want.currency || unit.amount.value !== want.value) throw await mismatch(unit.amount ?? null);
+
+    if (order.status === 'APPROVED') {
+      try {
+        order = await captureOrder(order.id);
+      } catch (e) {
+        // A declined funding source: PayPal wants the payer to choose another way to pay.
+        if (e instanceof PaypalError && e.status === 422) {
+          throw new ApiError(HttpStatus.PAYMENT_REQUIRED, 'PAYPAL_DECLINED', 'PayPal could not take this payment. Try again with another card or account');
+        }
+        throw this.paypalDown(e);
+      }
+    }
+    if (order.status !== 'COMPLETED') return { status: 'not_paid' }; // not approved yet, or voided: nothing was taken
+
+    const capture: PaypalCapture | undefined = order.purchase_units?.[0]?.payments?.captures?.[0];
+    if (!capture || capture.status !== 'COMPLETED') {
+      // PENDING: PayPal is still reviewing the payment. The invoice stays open; the owner can confirm it later.
+      await this.audit.log({ companyId: me.companyId, action: 'billing.paypal_pending', entityType: 'invoice', entityId: i.id, after: { order: order.id, capture: capture ?? null } });
+      return { status: 'pending' };
+    }
+    if (capture.amount && (capture.amount.currency_code !== want.currency || capture.amount.value !== want.value)) throw await mismatch(capture.amount);
+
+    const done = await settleInvoice(this.db.raw, i.id, { paymentRef: `PayPal · ${capture.id}`, confirmedById: null });
+    if (done) {
+      await this.audit.log({
+        companyId: me.companyId, actorUserId: me.id, action: 'billing.paid_by_paypal', entityType: 'invoice', entityId: i.id,
+        after: { order: order.id, capture: capture.id, planId: done.planId, reactivated: done.reactivated }, ip: req.ip,
+      });
+    }
+    return { status: 'paid' };
+  }
+
+  private paypalDown(e: unknown) {
+    console.error('PayPal request failed', e instanceof PaypalError ? { status: e.status, body: e.body } : e);
+    return new ApiError(HttpStatus.BAD_GATEWAY, 'PAYPAL_ERROR', 'PayPal is not answering right now. Try again in a minute');
   }
 }

@@ -149,7 +149,7 @@ function Pending() {
                   {confirming === i.id && (
                     <div className="mt-3 rounded-lg bg-[#f5f8ff] p-3.5">
                       <label htmlFor={`ref-${i.id}`} className="mb-1.5 block text-xs font-medium text-muted">
-                        How was it paid? Method and reference, e.g. Bank transfer KBank 1234
+                        How was it paid? Method and reference, e.g. PayPal 9AB12345CD678901E
                       </label>
                       <div className="flex flex-wrap gap-2">
                         <Input id={`ref-${i.id}`} className="min-w-[220px] flex-1" value={ref} onChange={(e) => setRef(e.target.value)} autoFocus />
