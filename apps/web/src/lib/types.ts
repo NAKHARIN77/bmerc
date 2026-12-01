@@ -113,6 +113,7 @@ export interface JobDetail extends Omit<JobRow, "tests" | "qrPrintLogs"> {
   qrPrintLogs: Array<{ id: string; by: string | null; copies: number; printedAt: string }>;
   parts: Array<{ id: string; qty: number; part: { id: string; name: string; sku: string; unit: string } }>;
   components: Array<{ id: string; component: string; serialNo: string | null; replacementSerialNo: string | null; workDone: string | null; result: "repaired" | "replaced" | "unchanged" }>;
+  chipMaps: ChipMap[];
 }
 
 export interface JobSummary {
@@ -342,4 +343,39 @@ export interface PartRequest {
   inStock: number;
   canDecide: boolean;
   canCancel: boolean;
+}
+
+/** Chip state on a chip map. A chip with no entry is OK. */
+export type ChipState = "bad" | "replaced" | "suspect";
+
+/** Hashboard layout from the TAAS board design catalog (copied onto the chip map when it is created). */
+export interface BoardLayout {
+  grid: { cols: number; rows: number };
+  chips: Array<{ num: number; col: number; row: number }>;
+  tempSensors: Array<{ index: number; col: number; row: number; type: string | null; chipNum: number | null }>;
+  asicModel?: string | null;
+  manufacturer?: string | null;
+}
+
+export interface ChipMap {
+  id: string;
+  label: string;
+  boardSerialNo: string | null;
+  taasDesignId: string;
+  designVersion: number;
+  designName: string;
+  layout: BoardLayout;
+  chipStatus: Record<string, ChipState>;
+  note: string | null;
+  updatedAt: string;
+}
+
+export interface BoardDesignSummary {
+  id: string;
+  name: string;
+  manufacturer: string | null;
+  asicModel: string | null;
+  chipCount: number;
+  tempSensorCount: number;
+  version: number;
 }
