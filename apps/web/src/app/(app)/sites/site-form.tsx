@@ -53,7 +53,7 @@ function SiteForm({ site }: { site: Site | null }) {
       // Next keeps this page alive (hidden) after navigating away, so clear it for the next visit.
       form.reset();
       setBusy(false);
-      router.push(`/sites/${saved.id}`);
+      router.replace(`/sites/${saved.id}`);
     } catch (err) {
       const byField = err instanceof ApiError ? err.fieldErrors() : {};
       setFields(byField);

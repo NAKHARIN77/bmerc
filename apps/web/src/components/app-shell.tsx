@@ -7,9 +7,10 @@ import type { Role } from "@bmerc/shared";
 import { Avatar, RoleBadge, roleDoes, roleKey, roleLabel, roleStyle, workplace } from "./role";
 import { SessionProvider, useSession } from "@/lib/session";
 import { Icon, type IconName } from "./icons";
-import { ButtonLink, Card } from "./ui";
+import { Button, ButtonLink, Card } from "./ui";
 import { useApi } from "@/lib/use-api";
-import type { Me, Usage } from "@/lib/types";
+import type { Me, PartRequestNews, Usage } from "@/lib/types";
+import { api } from "@/lib/api";
 
 interface NavItem {
   label: string;
@@ -19,7 +20,7 @@ interface NavItem {
   /** Other pages that belong under this item (highlights it there). */
   also?: string[];
   /** Show the number of part requests waiting. */
-  badge?: "partRequests";
+  badge?: "partRequests" | "partNews";
 }
 
 // The company menu runs in the order the work happens: daily repair work first (dashboard, receive a device
@@ -30,12 +31,14 @@ const NAV: Array<{ group: string; items: NavItem[] }> = [
   {
     group: "Daily work",
     items: [
-      { label: "Dashboard", href: "/dashboard", icon: "grid", roles: [...ADMIN, "stock_keeper"], also: ["/jobs", "/board", "/devices"] },
-      { label: "My jobs", href: "/board", icon: "wrench", roles: BENCH, also: ["/jobs", "/devices", "/job-cards"] },
+      { label: "Dashboard", href: "/dashboard", icon: "grid", roles: [...ADMIN, "stock_keeper"], also: ["/jobs", "/board"] },
+      { label: "My jobs", href: "/board", icon: "wrench", roles: BENCH, also: ["/jobs", "/job-cards"], badge: "partNews" },
       { label: "Scan QR", href: "/scan", icon: "qr", roles: BENCH },
       { label: "My team", href: "/team", icon: "users", roles: BENCH },
       // Customers first: a repair starts when a customer brings a device in ("Receive device").
       { label: "Customers", href: "/customers", icon: "users", roles: ADMIN },
+      // Every job a miner or board has had, found by its serial number (the same history a QR scan opens).
+      { label: "Devices", href: "/devices", icon: "history", roles: [...ADMIN, ...BENCH] },
       // Every technician and the jobs they hold, per site: who is busy, who is free, and the jobs nobody has taken yet.
       { label: "Job cards", href: "/job-cards", icon: "wrench", roles: ADMIN },
     ],
@@ -115,6 +118,9 @@ function Shell({ children }: { children: ReactNode }) {
   const [flipped, setFlipped] = useState(false);
   const decider = !!me.role && ["stock_keeper", "company_admin", "site_manager", "head_technician"].includes(me.role);
   const pendingRequests = useApi<{ count: number }>(decider && me.company?.status === "active" ? "/part-requests/pending-count" : null);
+  // Answers to the user's own part requests (usually a technician's) not seen yet: badge on My jobs + notice.
+  const news = useApi<PartRequestNews[]>(!me.isPlatformAdmin && me.company?.status === "active" ? "/part-requests/news" : null);
+  const badgeCount = (b: NavItem["badge"]) => (b === "partRequests" ? pendingRequests.data?.count : b === "partNews" ? news.data?.length : 0) ?? 0;
 
   // A suspended company sees only this page, plus its subscription, invoices and billing details to pay.
   const billingPage = pathname === "/settings/company" || pathname === "/subscription" || pathname.startsWith("/subscription/");
@@ -207,12 +213,12 @@ function Shell({ children }: { children: ReactNode }) {
                       <Icon name={i.icon} />
                     </span>
                     <span className={`truncate ${whenExpanded}`}>{i.label}</span>
-                    {i.badge && !!pendingRequests.data?.count && (
+                    {i.badge && badgeCount(i.badge) > 0 && (
                       <span
-                        aria-label={`${pendingRequests.data.count} waiting`}
+                        aria-label={i.badge === "partNews" ? `${badgeCount(i.badge)} part requests answered` : `${badgeCount(i.badge)} waiting`}
                         className={`ml-auto min-w-[22px] rounded-full px-1.5 text-center text-xs font-bold ${active ? "bg-white text-primary" : "bg-danger text-white"} ${whenExpanded}`}
                       >
-                        {pendingRequests.data.count}
+                        {badgeCount(i.badge)}
                       </span>
                     )}
                   </Link>
@@ -226,6 +232,7 @@ function Shell({ children }: { children: ReactNode }) {
       <main className={`ml-[72px] min-h-screen pt-16 transition-[margin] ${mainMargin}`}>
         <div className="px-4 pb-12 pt-6 sm:px-6">
           <QuotaBanner />
+          {!!news.data?.length && <PartNews rows={news.data} />}
           {home && <Welcome me={me} />}
           {!menuPage && <BackLink pathname={pathname} home={homeHref} />}
           {children}
@@ -330,6 +337,55 @@ function QuotaBanner() {
           Upgrade plan
         </ButtonLink>
       )}
+    </div>
+  );
+}
+
+/**
+ * "Your part request was answered": shown on every page to the person who asked until they press Got it
+ * (or open that job's test page). Approvers get no notice for their own decisions.
+ */
+function PartNews({ rows }: { rows: PartRequestNews[] }) {
+  const [busy, setBusy] = useState(false);
+  const shown = rows.slice(0, 4);
+  return (
+    <div role="status" className="mb-4 rounded-lg bg-[#e8f1ff] px-4 py-3 text-sm text-navy">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <b>{rows.length === 1 ? "Your part request was answered" : `${rows.length} part requests answered`}</b>
+          <ul className="mt-1 space-y-1">
+            {shown.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center gap-x-2">
+                <span className={`font-bold ${r.status === "approved" ? "text-success" : "text-danger"}`}>{r.status === "approved" ? "✓ Given" : "✕ Rejected"}</span>
+                <span>
+                  {r.qty} {r.part.unit} · {r.part.name} for{" "}
+                  <Link href={`/jobs/${r.job.id}/test`} className="font-semibold text-info hover:underline">
+                    {r.job.number}
+                  </Link>
+                  {r.decidedBy && <span className="text-muted"> · by {r.decidedBy}</span>}
+                  {r.status === "rejected" && r.decisionNote && <span> · “{r.decisionNote}”</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {rows.length > shown.length && <div className="mt-1 text-xs text-muted">and {rows.length - shown.length} more</div>}
+        </div>
+        <Button
+          variant="secondary"
+          className="h-9 bg-white"
+          busy={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await api("/part-requests/news/seen", { method: "POST", body: {} });
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Got it
+        </Button>
+      </div>
     </div>
   );
 }

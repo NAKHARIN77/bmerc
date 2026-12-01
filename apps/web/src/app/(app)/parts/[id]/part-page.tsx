@@ -48,7 +48,7 @@ export function PartPage() {
     setError(null);
     try {
       const r = await api<{ outcome: "deleted" | "retired" }>(`/parts/${p.id}`, { method: "DELETE" });
-      router.push(`/parts?${new URLSearchParams({ done: r.outcome, name: p.name })}`);
+      router.replace(`/parts?${new URLSearchParams({ done: r.outcome, name: p.name })}`);
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);

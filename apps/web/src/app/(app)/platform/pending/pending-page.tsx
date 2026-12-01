@@ -63,7 +63,7 @@ function Pending() {
     <>
       <PageHeader
         title="Pending payments"
-        subtitle="Plan invoices not paid yet. Check the bank, then confirm the ones that arrived"
+        subtitle="Plan invoices not paid yet. Card and PayPal payments confirm themselves; confirm here only a payment that was held for review or made outside BMERC"
         actions={
           <ButtonLink href="/platform/payments" variant="secondary">
             All payments

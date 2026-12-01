@@ -38,6 +38,16 @@ const series = (model: string) => {
   return base ? `${brand} ${base.replace(/[a-z]$/, "")} Series` : model;
 };
 const stop = (e: MouseEvent) => e.stopPropagation();
+/** Why a card cannot be dropped in a column, in words a technician can act on. */
+function whyNot(job: JobRow, to: JobStatus): string {
+  const n = job.number;
+  if (job.status === "qc_passed" || job.status === "unrepairable")
+    return `${n} is finished. It can only go back to the customer, and only an admin, site manager or head technician can do that (the button on its card).`;
+  if (job.status === "todo") return `${n} has not been started. Move it to In Repair first.`;
+  if (to === "todo") return `${n} is already being worked on, so it cannot go back to To Do. A manager or head technician can hand it to someone else on the job page.`;
+  if (job.status === "waiting_parts") return `${n} is waiting for parts. Move it back to In Repair first.`;
+  return `${n} cannot move straight to that column.`;
+}
 
 type Ask = { job: JobRow; to: "waiting_parts" | "unrepairable" };
 type Move = (job: JobRow, to: JobStatus, extra?: Record<string, string>) => Promise<boolean>;
@@ -92,7 +102,7 @@ export function BoardPage() {
   const move: Move = async (job, to, extra) => {
     setError(null);
     if (!NEXT[job.status].includes(to)) {
-      setError(`${job.number} cannot move straight to that column.`);
+      setError(whyNot(job, to));
       return false;
     }
     setBusy(job.id);
@@ -109,7 +119,7 @@ export function BoardPage() {
     }
   };
   const askFor = (job: JobRow, to: Ask["to"]) => {
-    if (!NEXT[job.status].includes(to)) return setError(`${job.number} cannot move straight to that column.`);
+    if (!NEXT[job.status].includes(to)) return setError(whyNot(job, to));
     setNote("");
     setAsk({ job, to });
   };
@@ -303,10 +313,10 @@ function JobCard(props: {
   else if (j.status === "unrepairable")
     extra = (
       <>
-        <div className="my-2.5 text-xs font-semibold text-danger">Cannot be repaired. Reason logged. Waiting for admin to confirm return to customer.</div>
+        <div className="my-2.5 text-xs font-semibold text-danger">Cannot be repaired. Reason logged. Waiting for an admin to return it to the customer.</div>
         {canDispatch && (
           <Button className={btn} busy={busy} onClick={(e) => (stop(e), void move(j, "dispatched"))}>
-            Confirm return to customer
+            Return to customer
           </Button>
         )}
       </>
@@ -354,7 +364,7 @@ function JobCard(props: {
         <div className="my-2.5 text-xs font-semibold text-success">QC passed</div>
         {canDispatch && (
           <Button className={btn} busy={busy} onClick={(e) => (stop(e), void move(j, "dispatched"))}>
-            Ready for Customer Dispatch
+            Return to customer
           </Button>
         )}
       </>

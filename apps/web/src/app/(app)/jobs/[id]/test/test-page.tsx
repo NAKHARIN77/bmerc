@@ -3,7 +3,7 @@
 import { MinerSpec, boardSlots } from "@/components/miner-spec";
 import { RequestList } from "@/components/part-requests";
 import { useParams, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { useSession } from "@/lib/session";
@@ -56,7 +56,7 @@ function TestForm({ job: j, reload }: { job: JobDetail; reload: () => void }) {
         method: "POST",
         body: { testedOn, testedById: testedBy === me.id ? undefined : testedBy, workDone: work, results },
       });
-      router.push(r.status === "qc_passed" ? `/devices/${j.device.id}/label?job=${j.id}` : "/board");
+      router.replace(r.status === "qc_passed" ? `/devices/${j.device.id}/label?job=${j.id}` : "/board");
     } catch (e) {
       setError(errorMessage(e));
       setBusy(false);
@@ -245,6 +245,11 @@ function Parts({ job: j, reload }: { job: JobDetail; reload: () => void }) {
   const asking = !j.can.parts && j.can.requestParts; // technicians ask; leads and stock keepers take
   const stock = useApi<StockPage>(j.can.parts || asking ? `/stock?siteId=${j.site.id}&limit=100` : null);
   const requests = useApi<PartRequest[]>(`/part-requests?jobId=${j.id}&status=all`);
+  // Opening this job's parts list counts as seeing the answers to your requests on it.
+  const answered = (requests.data ?? []).some((r) => r.status === "approved" || r.status === "rejected");
+  useEffect(() => {
+    if (answered) void api("/part-requests/news/seen", { method: "POST", body: { jobId: j.id } }).catch(() => {});
+  }, [answered, j.id]);
   const [note, setNote] = useState("");
   const [partId, setPartId] = useState("");
   const [qty, setQty] = useState("1");

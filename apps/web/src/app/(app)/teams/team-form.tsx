@@ -84,7 +84,7 @@ function TeamForm({ team, sites, teams, users, canMoveSite }: { team: Team | nul
         setHeadId("");
         setCreatedId(null);
       }
-      router.push("/teams");
+      router.replace("/teams");
     } catch (err) {
       const byField = err instanceof ApiError ? err.fieldErrors() : {};
       setFields(byField);
@@ -98,7 +98,7 @@ function TeamForm({ team, sites, teams, users, canMoveSite }: { team: Team | nul
     setError(null);
     try {
       await api(`/teams/${team.id}`, { method: "DELETE" });
-      router.push("/teams");
+      router.replace("/teams");
     } catch (e) {
       setError(errorMessage(e));
     }
