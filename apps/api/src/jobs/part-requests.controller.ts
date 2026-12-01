@@ -24,6 +24,7 @@ const RequestBody = z.object({
   note: z.string().trim().max(500).optional(),
 });
 const RejectBody = z.object({ reason: z.string().trim().min(3, 'Say why').max(500) });
+const SeenBody = z.object({ jobId: z.uuid().optional() });
 const ListQuery = z.object({ status: z.enum(['pending', 'all']).default('pending'), jobId: z.uuid().optional() });
 
 const DECIDERS = ['stock_keeper', 'company_admin', 'site_manager', 'head_technician'] as const;
@@ -110,6 +111,36 @@ export class PartRequestsController {
     return { count };
   }
 
+  /**
+   * Answers to the user's own requests they have not seen yet (decided by someone else).
+   * Feeds the "Parts given / rejected" notice and the menu badge for whoever asked, usually the technician.
+   */
+  @Roles(...COMPANY_ROLES)
+  @Get('part-requests/news')
+  async news(@CurrentUser() me: AuthUser) {
+    const rows = await this.db.tenant(me).partRequest.findMany({
+      where: { requestedById: me.id, status: { in: ['approved', 'rejected'] }, seenAt: null },
+      select: { id: true, qty: true, status: true, decidedAt: true, decisionNote: true, decidedById: true, part: { select: { name: true, unit: true } }, job: { select: { id: true, number: true } } },
+      orderBy: { decidedAt: 'desc' },
+      take: 50,
+    });
+    const people = [...new Set(rows.map((r) => r.decidedById).filter((x): x is string => !!x))];
+    const names = new Map((await this.db.raw.user.findMany({ where: { id: { in: people }, companyId: me.companyId! }, select: { id: true, fullName: true } })).map((u) => [u.id, u.fullName]));
+    return rows.map(({ decidedById, ...r }) => ({ ...r, decidedBy: decidedById ? (names.get(decidedById) ?? null) : null }));
+  }
+
+  /** The user has seen the answers: all of them, or only those for one job (opening that job's test page). */
+  @Roles(...COMPANY_ROLES)
+  @Post('part-requests/news/seen')
+  async seen(@CurrentUser() me: AuthUser, @Body() body: unknown) {
+    const { jobId } = parse(SeenBody, body ?? {});
+    const { count } = await this.db.tenant(me).partRequest.updateMany({
+      where: { requestedById: me.id, status: { in: ['approved', 'rejected'] }, seenAt: null, ...(jobId ? { jobId } : {}) },
+      data: { seenAt: new Date() },
+    });
+    return { count };
+  }
+
   /** Approve: take the parts out of the job's site stock and put them on the job. */
   @Roles(...DECIDERS)
   @Post('part-requests/:id/approve')
@@ -121,7 +152,7 @@ export class PartRequestsController {
       if (!(OPEN_FOR_REQUESTS as readonly string[]).includes(job.status)) throw conflict('JOB_CLOSED', `Job ${job.number} is no longer open. Reject this request instead`);
       const m = await moveStock(tx, { companyId: me.companyId!, siteId: r.siteId, partId: r.partId, type: 'out', delta: -r.qty, jobId: job.id, reason: `Used in ${job.number} (request approved)`, actorId: me.id });
       const jp = await tx.jobPart.create({ data: { companyId: me.companyId!, jobId: job.id, partId: r.partId, qty: r.qty, movementId: m.movementId }, select: { id: true } });
-      await tx.partRequest.update({ where: { id: r.id }, data: { status: 'approved', decidedById: me.id, decidedAt: new Date(), jobPartId: jp.id } });
+      await tx.partRequest.update({ where: { id: r.id }, data: { status: 'approved', decidedById: me.id, decidedAt: new Date(), jobPartId: jp.id, seenAt: r.requestedById === me.id ? new Date() : null } });
       await this.resumeIfDone(tx, me, job, `Parts given: ${r.qty} × ${r.part.name}`);
       return { r, m };
     });
@@ -136,7 +167,7 @@ export class PartRequestsController {
     const r = await this.db.tenantTx(me, async (tx) => {
       const r = await this.lockRequest(tx, me, id);
       if (!canDecide(me, r.siteId)) throw forbidden('You cannot reject requests at this site');
-      await tx.partRequest.update({ where: { id: r.id }, data: { status: 'rejected', decidedById: me.id, decidedAt: new Date(), decisionNote: reason } });
+      await tx.partRequest.update({ where: { id: r.id }, data: { status: 'rejected', decidedById: me.id, decidedAt: new Date(), decisionNote: reason, seenAt: r.requestedById === me.id ? new Date() : null } });
       const job = await this.lockJob(tx, me, r.jobId, true);
       await this.resumeIfDone(tx, me, job, `Request for ${r.qty} × ${r.part.name} rejected: ${reason}`);
       return r;
@@ -152,7 +183,7 @@ export class PartRequestsController {
     const r = await this.db.tenantTx(me, async (tx) => {
       const r = await this.lockRequest(tx, me, id);
       if (r.requestedById !== me.id) throw forbidden('Only the person who asked can cancel this request');
-      await tx.partRequest.update({ where: { id: r.id }, data: { status: 'cancelled', decidedById: me.id, decidedAt: new Date() } });
+      await tx.partRequest.update({ where: { id: r.id }, data: { status: 'cancelled', decidedById: me.id, decidedAt: new Date(), seenAt: new Date() } });
       const job = await this.lockJob(tx, me, r.jobId, true);
       await this.resumeIfDone(tx, me, job, `Request for ${r.qty} × ${r.part.name} cancelled`);
       return r;

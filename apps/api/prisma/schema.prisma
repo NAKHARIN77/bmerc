@@ -746,6 +746,7 @@ model PartRequest {
   decidedAt     DateTime?         @map("decided_at")
   decisionNote  String?           @map("decision_note")
   jobPartId     String?           @map("job_part_id") @db.Uuid // the parts put on the job when approved
+  seenAt        DateTime?         @map("seen_at") // the requester saw the answer (null = unread notice)
   createdAt     DateTime          @default(now()) @map("created_at")
 
   job  Job  @relation(fields: [jobId], references: [id])
@@ -754,5 +755,6 @@ model PartRequest {
 
   @@index([companyId, status])
   @@index([jobId])
+  @@index([requestedById, seenAt])
   @@map("part_requests")
 }

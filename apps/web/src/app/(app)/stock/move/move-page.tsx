@@ -84,7 +84,7 @@ function MoveForm({ mode, parts, reloadParts, sites, partParam, siteParam }: {
       if (mode === "out" && jobId) await api(`/jobs/${jobId}/parts`, { method: "POST", body: { partId, qty: n } });
       else if (mode === "adjust") await api("/stock/adjust", { method: "POST", body: { siteId, partId, countedQty: n, reason } });
       else await api(`/stock/${mode}`, { method: "POST", body: { siteId, partId, qty: n, ...(reason ? { reason } : {}) } });
-      router.push(siteParam ? `/sites/${siteParam}` : "/stock");
+      router.replace(siteParam ? `/sites/${siteParam}` : "/stock");
     } catch (err) {
       const byField = err instanceof ApiError ? err.fieldErrors() : {};
       setFields(byField);

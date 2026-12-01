@@ -44,7 +44,7 @@ function LimitsForm({ c }: { c: PlatformCompanyDetail }) {
     setFields({});
     try {
       await api(`/platform/companies/${c.id}/limits`, { method: "PATCH", body });
-      router.push("/platform/quotas");
+      router.replace("/platform/quotas");
     } catch (err) {
       const byField = err instanceof ApiError ? err.fieldErrors() : {};
       setFields(byField);

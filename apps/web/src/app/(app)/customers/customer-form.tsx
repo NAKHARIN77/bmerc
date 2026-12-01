@@ -55,7 +55,7 @@ function CustomerForm({ customer }: { customer: CustomerDetail | null }) {
       // Next keeps this page alive (hidden) after navigating away, so clear it for the next visit.
       form.reset();
       setBusy(false);
-      router.push(`/customers/${saved.id}`);
+      router.replace(`/customers/${saved.id}`);
     } catch (err) {
       const byField = err instanceof ApiError ? err.fieldErrors() : {};
       setFields(byField);

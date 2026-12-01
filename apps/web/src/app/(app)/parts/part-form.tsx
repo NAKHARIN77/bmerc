@@ -83,7 +83,7 @@ function PartForm({ part, categories, models }: { part: PartDetail | null; categ
       // Next keeps this page alive (hidden) after navigating away, so clear it for the next visit.
       form.reset();
       setBusy(false);
-      router.push(returnTo ? `${returnTo}${returnTo.includes("?") ? "&" : "?"}part=${saved.id}` : `/parts/${saved.id}`);
+      router.replace(returnTo ? `${returnTo}${returnTo.includes("?") ? "&" : "?"}part=${saved.id}` : `/parts/${saved.id}`);
     } catch (err) {
       const byField = err instanceof ApiError ? err.fieldErrors() : {};
       setFields(byField);

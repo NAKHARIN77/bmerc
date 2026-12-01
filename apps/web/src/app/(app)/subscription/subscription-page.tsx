@@ -2,6 +2,7 @@
 
 import { WORK_TYPES, WORK_TYPE_LABEL } from "@bmerc/shared";
 
+import { UsageBar } from "@/components/usage-bar";
 import { useApi } from "@/lib/use-api";
 import { useSession } from "@/lib/session";
 import { fmtDate } from "@/lib/format";
@@ -22,7 +23,6 @@ export function SubscriptionPage() {
   const s = sub.data;
   const current = s.company.subscription;
   const jobs = s.usage.creditsThisMonth;
-  const pct = jobs.limit ? Math.min(100, Math.round((jobs.used * 100) / jobs.limit)) : 0;
   const open = (invoices.data ?? []).filter((i) => i.status === "open");
 
   return (
@@ -49,16 +49,13 @@ export function SubscriptionPage() {
       <Card className="mb-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <b className="text-base">Current plan: {current?.plan.name ?? "None"}</b>
-          <span className="text-muted">
-            Credits used this month: {jobs.used} {jobs.limit === null ? "(no limit)" : `of ${jobs.limit}`}
-            {current && current.plan.priceCents > 0 && ` · Paid until ${fmtDate(current.currentPeriodEnd)}`}
-          </span>
+          {current && current.plan.priceCents > 0 && <span className="text-muted">Paid until {fmtDate(current.currentPeriodEnd)}</span>}
         </div>
-        {jobs.limit !== null && (
-          <div className="mt-2.5 h-2 rounded bg-[#eef1f8]">
-            <div className={`h-2 rounded ${pct >= 100 ? "bg-danger" : pct >= 80 ? "bg-warn" : "bg-info"}`} style={{ width: `${pct}%` }} />
-          </div>
-        )}
+        <div className="mt-2 grid gap-x-6 md:grid-cols-3">
+          <UsageBar label="Credits used this month" used={jobs.used} limit={jobs.limit} />
+          <UsageBar label="Sites" used={s.usage.sites.used} limit={s.usage.sites.limit} />
+          <UsageBar label="Users" used={s.usage.users.used} limit={s.usage.users.limit} />
+        </div>
       </Card>
       <div className="grid gap-4 md:grid-cols-2">
         {s.plans.map((p) => {

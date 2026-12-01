@@ -57,7 +57,7 @@ function Form({ job: j, invoice }: { job: JobDetail; invoice: RepairInvoice | nu
       const r = invoice
         ? await api<{ id: string }>(`/job-invoices/${invoice.id}`, { method: "PATCH", body })
         : await api<{ id: string }>(`/jobs/${j.id}/invoice`, { method: "POST", body });
-      router.push(`/repair-invoices/${r.id}`);
+      router.replace(`/repair-invoices/${r.id}`);
     } catch (e) {
       const f = e instanceof ApiError ? Object.values(e.fieldErrors())[0] : null;
       setError(f ? `Check the lines: ${f}` : errorMessage(e));

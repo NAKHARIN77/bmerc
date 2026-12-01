@@ -6,10 +6,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import type { BillingInvoice } from "@/lib/billing";
-import { fmtLimit } from "@/lib/format";
 import { useApi } from "@/lib/use-api";
 import { qs, useDebounced } from "@/lib/use-debounced";
 import { useSession } from "@/lib/session";
+import { UsageBar } from "@/components/usage-bar";
 import type { JobRow, JobSummary, Page, PartRow, Usage } from "@/lib/types";
 import { StatusChip } from "@/components/chips";
 import { PlatformDashboard } from "./platform-dashboard";
@@ -134,7 +134,7 @@ function NeedsAttention() {
                   }
                 }}
               >
-                Confirm return to customer
+                Return to customer
               </Button>
             )}
             <Link href={`/jobs/${j.id}`} className="mt-3 block text-[13px] font-semibold text-info hover:underline">
@@ -153,12 +153,6 @@ function PlanCard() {
   const invoices = useApi<BillingInvoice[]>("/billing/invoices");
   const open = invoices.data?.filter((i) => i.status === "open") ?? [];
   const payment = !invoices.data ? "…" : open.some((i) => i.overdue) ? "Overdue" : open.length ? "Due" : "Paid";
-  const row = (label: string, value: string) => (
-    <div className="flex justify-between border-t-[0.5px] border-line py-2 text-[13px] text-muted">
-      <span>{label}</span>
-      <b className="whitespace-nowrap text-navy">{value}</b>
-    </div>
-  );
   return (
     <Card>
       <b className="text-base">Your plan</b>
@@ -168,9 +162,11 @@ function PlanCard() {
         <>
           <div className="my-2 text-[28px] font-bold text-navy">{data.plan?.name ?? "No plan"}</div>
           <div className={`mb-3.5 text-[13px] ${payment === "Overdue" ? "font-semibold text-danger" : "text-muted"}`}>Payment: {payment}</div>
-          {row("Credits this month", fmtLimit(data.creditsThisMonth.used, data.creditsThisMonth.limit))}
-          {row("Sites", fmtLimit(data.sites.used, data.sites.limit))}
-          {row("Users", fmtLimit(data.users.used, data.users.limit))}
+          <div className="border-t-[0.5px] border-line">
+            <UsageBar label="Credits this month" used={data.creditsThisMonth.used} limit={data.creditsThisMonth.limit} />
+            <UsageBar label="Sites" used={data.sites.used} limit={data.sites.limit} />
+            <UsageBar label="Users" used={data.users.used} limit={data.users.limit} />
+          </div>
           <Link href="/subscription" className="mt-3 inline-block text-[13px] font-semibold text-info hover:underline">
             Open ›
           </Link>

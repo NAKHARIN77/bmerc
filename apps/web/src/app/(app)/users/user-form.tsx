@@ -71,7 +71,7 @@ function UserForm({ user, isSelf, sites, teams }: { user: UserRow | null; isSelf
         setRole("technician");
         setSiteIds([]);
       }
-      router.push(mailFailed ? "/users?mail=failed" : "/users");
+      router.replace(mailFailed ? "/users?mail=failed" : "/users");
     } catch (err) {
       const byField = err instanceof ApiError ? err.fieldErrors() : {};
       setFields(byField);

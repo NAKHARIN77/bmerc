@@ -90,7 +90,7 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
     setError(null);
     try {
       const r = await api<{ id: string }>("/billing/checkout", { method: "POST", body: { planId: i.plan.id } });
-      router.push(`/subscription/invoices/${r.id}?${new URLSearchParams({ replaced: i.number })}`);
+      router.replace(`/subscription/invoices/${r.id}?${new URLSearchParams({ replaced: i.number })}`);
     } catch (e) {
       setError(errorMessage(e));
       setRefreshing(false);

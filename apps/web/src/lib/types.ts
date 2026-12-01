@@ -313,6 +313,18 @@ export interface MinerModel {
 }
 
 /** A technician's request for parts, decided by the stock keeper or a lead. */
+/** An answer to one of the user's own part requests that they have not seen yet. */
+export interface PartRequestNews {
+  id: string;
+  qty: number;
+  status: "approved" | "rejected";
+  decidedAt: string;
+  decisionNote: string | null;
+  decidedBy: string | null;
+  part: { name: string; unit: string };
+  job: { id: string; number: string };
+}
+
 export interface PartRequest {
   id: string;
   qty: number;

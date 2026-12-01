@@ -1,13 +1,15 @@
 "use client";
 
-import { DEVICE_KINDS, DEVICE_KIND_LABEL, JOB_PRIORITIES } from "@bmerc/shared";
+import { DEVICE_KINDS, DEVICE_KIND_LABEL, JOB_PRIORITIES, JOB_STATUS_LABEL, type DeviceKind } from "@bmerc/shared";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { useSession } from "@/lib/session";
-import type { Assignee, CustomerRow, MinerModel, Page, Site, Team, Usage } from "@/lib/types";
+import type { Assignee, CustomerRow, DeviceMatch, MinerModel, Page, Site, Team, Usage } from "@/lib/types";
+import { useDebounced } from "@/lib/use-debounced";
+import { fmtDate } from "@/lib/format";
 import { MinerSpec } from "@/components/miner-spec";
 import { WorkTypeOptions } from "@/components/work-type";
 import { NoAccess } from "@/components/app-shell";
@@ -35,6 +37,8 @@ function ReceiveForm({ customers, sites }: { customers: CustomerRow[]; sites: Si
   const models = useApi<MinerModel[]>("/miner-models");
   const usage = useApi<Usage>("/company/usage");
   const [model, setModel] = useState("");
+  const [kind, setKind] = useState<DeviceKind>("miner");
+  const [serial, setSerial] = useState("");
   const picked = (models.data ?? []).find((m) => m.name.toLowerCase() === model.trim().toLowerCase()) ?? null;
   const assignees = useApi<Assignee[]>(siteId ? `/jobs/assignees?siteId=${siteId}` : null);
   const teams = useApi<Team[]>("/teams");
@@ -67,7 +71,7 @@ function ReceiveForm({ customers, sites }: { customers: CustomerRow[]; sites: Si
     setFields({});
     try {
       const job = await api<{ id: string; number: string }>("/jobs", { method: "POST", body });
-      router.push(`/jobs/${job.id}?received=1`);
+      router.replace(`/jobs/${job.id}?received=1`);
     } catch (err) {
       const byField = err instanceof ApiError ? err.fieldErrors() : {};
       setFields(byField);
@@ -162,7 +166,7 @@ function ReceiveForm({ customers, sites }: { customers: CustomerRow[]; sites: Si
         <div className="grid gap-x-4 sm:grid-cols-2">
           <Field label="Item received" error={fields.kind}>
             {(id) => (
-              <Select id={id} name="kind" defaultValue="miner">
+              <Select id={id} name="kind" value={kind} onChange={(e) => setKind(e.target.value as DeviceKind)}>
                 {DEVICE_KINDS.map((k) => (
                   <option key={k} value={k}>
                     {DEVICE_KIND_LABEL[k]}
@@ -185,12 +189,13 @@ function ReceiveForm({ customers, sites }: { customers: CustomerRow[]; sites: Si
             )}
           </Field>
           <Field label="Serial number" error={fields.serialNo}>
-            {(id) => <Input id={id} name="serialNo" placeholder="Scan or type the serial" required autoComplete="off" />}
+            {(id) => <Input id={id} name="serialNo" placeholder="Scan or type the serial" required autoComplete="off" value={serial} onChange={(e) => setSerial(e.target.value)} />}
           </Field>
           <Field label="Hashrate (TH/s, optional)" error={fields.hashrateTh}>
             {(id) => <Input id={id} name="hashrateTh" type="number" min={0} step="0.01" inputMode="decimal" />}
           </Field>
         </div>
+        <SeenBefore kind={kind} serial={serial} />
         <Field label="Work type" error={fields.workType} hint="Sets the credits this job uses when it passes QC. You can change it until then">
           {(id) => (
             <Select id={id} name="workType" defaultValue="inspection">
@@ -214,5 +219,46 @@ function ReceiveForm({ customers, sites }: { customers: CustomerRow[]; sites: Si
         </Field>
       </FormCard>
     </>
+  );
+}
+
+/**
+ * Warns while typing the serial when this device has been here before: it joins that history (same QR label),
+ * and it cannot be received again while one of its jobs is still open.
+ */
+function SeenBefore({ kind, serial }: { kind: DeviceKind; serial: string }) {
+  const typed = useDebounced(serial.trim(), 400);
+  const found = useApi<DeviceMatch[]>(typed.length >= 2 ? `/devices/search?serial=${encodeURIComponent(typed)}` : null);
+  if (typed.length < 2 || typed !== serial.trim()) return null;
+  const d = (found.data ?? []).find((x) => x.kind === kind && x.serialNo.toLowerCase() === typed.toLowerCase());
+  if (!d) return null;
+  const last = d.jobs[0];
+  const open = d.jobs.find((j) => j.status !== "dispatched");
+  const history = (
+    <Link href={`/devices/${d.id}`} target="_blank" className="font-semibold text-info hover:underline">
+      See its history
+    </Link>
+  );
+  if (open)
+    return (
+      <div role="alert" className="mb-4 rounded-lg bg-[#fde8e8] px-4 py-3 text-sm text-danger">
+        <b>This device is still in job {open.number}</b> ({JOB_STATUS_LABEL[open.status]}). It cannot be received again until that job is returned to the
+        customer.{" "}
+        <Link href={`/jobs/${open.id}`} target="_blank" className="font-semibold underline">
+          Open {open.number}
+        </Link>
+      </div>
+    );
+  return (
+    <div role="status" className="mb-4 rounded-lg bg-[#fef3c7] px-4 py-3 text-sm text-ink">
+      <b>This device has been here before</b> · {d.jobs.length} {d.jobs.length === 1 ? "job" : "jobs"}
+      {last && (
+        <>
+          , last {last.number} received {fmtDate(last.receivedAt)}
+          {last.reportedFault && <> (“{last.reportedFault}”)</>}
+        </>
+      )}
+      . Customer last time: <b>{d.customer.name}</b>. The new job joins its history{d.qrCode ? " and its QR label stays the same" : ""}. {history}
+    </div>
   );
 }

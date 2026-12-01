@@ -26,7 +26,8 @@ export function RepairInvoicePage() {
   const { can } = useSession();
   const allowed = can("company_admin", "site_manager");
   const inv = useApi<RepairInvoice>(allowed ? `/job-invoices/${id}` : null);
-  const [amount, setAmount] = useState("");
+  // null until the user types: the box then shows the balance due, so a full payment needs no typing.
+  const [typed, setTyped] = useState<string | null>(null);
   const [method, setMethod] = useState<"bank_transfer" | "cash" | "other">("bank_transfer");
   const [ref, setRef] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -36,6 +37,7 @@ export function RepairInvoicePage() {
   if (!inv.data) return <Loading />;
   const i = inv.data;
   const balance = i.totalCents - i.paidCents;
+  const amount = typed ?? (balance / 100).toFixed(2);
   const tax = `${(i.taxRateBps / 100).toFixed(i.taxRateBps % 100 ? 2 : 0)}%`;
 
   async function run(key: string, fn: () => Promise<unknown>) {
@@ -43,7 +45,7 @@ export function RepairInvoicePage() {
     setError(null);
     try {
       await fn();
-      setAmount("");
+      setTyped(null);
       setRef("");
       inv.reload();
     } catch (e) {
@@ -165,8 +167,8 @@ export function RepairInvoicePage() {
           <Card>
             <b className="text-base">Record a payment</b>
             <div className="mt-3 grid gap-x-3 sm:grid-cols-2">
-              <Field label={`Amount (${i.currency})`}>
-                {(fid) => <Input id={fid} type="number" min={0} step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={(balance / 100).toFixed(2)} />}
+              <Field label={`Amount (${i.currency})`} hint={`Balance due ${money(balance, i.currency)}. Change it for a part payment.`}>
+                {(fid) => <Input id={fid} type="number" min={0} step="0.01" value={amount} onChange={(e) => setTyped(e.target.value)} />}
               </Field>
               <Field label="Method">
                 {(fid) => (
