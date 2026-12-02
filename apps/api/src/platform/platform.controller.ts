@@ -164,7 +164,8 @@ export class PlatformController {
         orderBy: { name: 'asc' },
         select: { id: true, name: true, country: true, province: true, status: true, teams: { select: { id: true } } },
       }),
-      this.db.raw.user.findMany({ where: { companyId, isActive: true, role: { in: ['technician', 'head_technician'] } }, select: { team: { select: { siteId: true } } } }),
+      // Teams are under row-level security, so read them as the platform admin; the plain client sees no team (0 technicians).
+      this.db.platform().user.findMany({ where: { companyId, isActive: true, role: { in: ['technician', 'head_technician'] } }, select: { team: { select: { siteId: true } } } }),
       this.jobCounts(),
       limitsFor(this.db.raw, companyId),
       usageFor(this.db.raw, companyId),
@@ -232,7 +233,7 @@ export class PlatformController {
         orderBy: [{ company: { name: 'asc' } }, { name: 'asc' }],
         select: { id: true, name: true, country: true, province: true, status: true, company: { select: { id: true, name: true } }, teams: { select: { id: true } } },
       }),
-      this.db.raw.user.findMany({ where: { isActive: true, role: { in: ['technician', 'head_technician'] }, teamId: { not: null } }, select: { team: { select: { siteId: true } } } }),
+      this.db.platform().user.findMany({ where: { isActive: true, role: { in: ['technician', 'head_technician'] }, teamId: { not: null } }, select: { team: { select: { siteId: true } } } }),
       this.jobCounts(),
     ]);
     return sites.map(({ teams, ...s }) => ({
@@ -379,7 +380,7 @@ export class PlatformController {
     const inv = await this.db.raw.invoice.findUnique({ where: { id: parse(uuid, id) }, select: { id: true, status: true, companyId: true } });
     if (!inv) throw notFound('Invoice');
     if (inv.status !== 'open') throw conflict('INVOICE_NOT_OPEN', 'Only an open invoice can be rejected');
-    await this.db.raw.invoice.update({ where: { id: inv.id }, data: { slipUrl: null, slipUploadedAt: null } });
+    await this.db.raw.invoice.update({ where: { id: inv.id }, data: { slipUrl: null, slipUploadedAt: null, paymentRef: null } }); // the slip stays on record (invoice_slips)
     await this.audit.log({ companyId: inv.companyId, actorUserId: me.id, action: 'platform.payment_rejected', entityType: 'invoice', entityId: inv.id, after: { reason: reason ?? null }, ip: req.ip });
     return { ok: true };
   }

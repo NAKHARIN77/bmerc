@@ -15,6 +15,7 @@ import type { TenantTx } from '../prisma/tenant.js';
 import { moveStock } from '../stock/ledger.js';
 import { canAssign, canDispatch, canReceive, canUseParts, canWork } from './permissions.js';
 import { canMove, jobNumber, newQrCode } from './workflow.js';
+import { workTypeOf } from './work-type.js';
 
 const text = (max: number) => z.string().trim().max(max);
 
@@ -28,13 +29,10 @@ const ReceiveBody = z.object({
   hashrateTh: z.number().min(0).max(100_000).nullable().optional(),
   reportedFault: text(2000).min(3),
   priority: z.enum(JobPriority).default('normal'),
-  workType: z.enum(WorkType).default('inspection'), // sets the credits the job uses when it passes QC
   assigneeId: z.uuid().nullable().optional(),
 });
 const AssignBody = z.object({ assigneeId: z.uuid().nullable() });
 const TransitionBody = z.object({ to: z.enum(JobStatus), note: text(2000).optional(), reason: text(2000).optional() });
-const WorkTypeBody = z.object({ workType: z.enum(WorkType) });
-const WORK_LABEL: Record<WorkType, string> = { inspection: 'Inspection', chip_replacement: 'Chip replacement', board_repair: 'Board repair' };
 const NoteBody = z.object({ workNote: text(4000).nullable() });
 const PartBody = z.object({ partId: z.uuid(), qty: z.number().int().min(1).max(10_000) });
 const ComponentsBody = z
@@ -131,7 +129,7 @@ export class JobActionsController {
       const created = await tx.job.create({
         data: {
           companyId, number: jobNumber(year, value), deviceId: device.id, customerId: b.customerId, siteId: b.siteId,
-          assigneeId: b.assigneeId ?? null, priority: b.priority, workType: b.workType, reportedFault: b.reportedFault,
+          assigneeId: b.assigneeId ?? null, priority: b.priority, reportedFault: b.reportedFault, // work type: decided at QC
         },
         select: { id: true, number: true },
       });
@@ -164,25 +162,6 @@ export class JobActionsController {
       before: { assigneeId: result.job.assigneeId }, after: { assigneeId }, ip: req.ip,
     });
     return { ok: true };
-  }
-
-  /** Change the kind of work (and so the credits it will use) until the job passes QC. */
-  @Roles('company_admin', 'site_manager', 'head_technician', 'technician')
-  @Patch(':id/work-type')
-  async workType(@CurrentUser() me: AuthUser, @Param('id') id: string, @Body() body: unknown, @Req() req: Request) {
-    const { workType } = parse(WorkTypeBody, body);
-    const job = await this.db.tenantTx(me, async (tx) => {
-      const job = await this.lockJob(tx, me, id);
-      if (!['todo', 'in_repair', 'waiting_parts'].includes(job.status)) throw conflict('JOB_CHARGED', 'The work type is fixed once the job has passed QC or closed');
-      if (!canWork(me, job)) throw forbidden('You cannot change this job');
-      if (job.workType !== workType) {
-        await tx.job.update({ where: { id: job.id }, data: { workType } });
-        await tx.jobEvent.create({ data: { companyId: me.companyId!, jobId: job.id, fromStatus: job.status, toStatus: job.status, actorId: me.id, note: `Work type: ${WORK_LABEL[workType]}` } });
-      }
-      return job;
-    });
-    await this.audit.log({ companyId: me.companyId, actorUserId: me.id, action: 'job.work_type_changed', entityType: 'job', entityId: job.id, before: { workType: job.workType }, after: { workType }, ip: req.ip });
-    return { workType };
   }
 
   /** Move a job along the board. Not allowed moves return 409 so the card goes back. */
@@ -374,7 +353,7 @@ export class JobActionsController {
     await tx.$queryRaw`SELECT id FROM jobs WHERE id = ${jobId}::uuid FOR UPDATE`;
     const job = await tx.job.findFirst({
       where: { AND: [{ id: jobId }, jobScope(me)] },
-      select: { id: true, number: true, status: true, assigneeId: true, siteId: true, deviceId: true, workType: true },
+      select: { id: true, number: true, status: true, assigneeId: true, siteId: true, deviceId: true },
     });
     if (!job) throw notFound('Job');
     return job;
@@ -382,13 +361,15 @@ export class JobActionsController {
 
   /**
    * Credits for a job that passes QC (decided 2026-11-24): the weight of its work type, from the weights the
-   * company bought. The same device passing QC again within REPEAT_DAYS counts as one job at the highest weight.
+   * company bought. The work type comes from what was recorded on the job (work-type.ts, decided 2026-12-02), not
+   * from a choice. The same device passing QC again within REPEAT_DAYS counts as one job at the highest weight.
    */
-  private async charge(tx: TenantTx, job: { id: string; deviceId: string; workType: WorkType }, weights: Record<WorkType, number>) {
+  private async charge(tx: TenantTx, job: { id: string; deviceId: string }, weights: Record<WorkType, number>) {
     const now = new Date();
     const since = new Date(now.getTime() - REPEAT_DAYS * 86_400_000);
+    const { workType } = await workTypeOf(tx, job.id);
     const before = await tx.job.aggregate({ where: { deviceId: job.deviceId, id: { not: job.id }, chargedAt: { gte: since } }, _sum: { creditsCharged: true } });
-    return { creditsCharged: creditsFor(weights[job.workType], before._sum.creditsCharged ?? 0), chargedAt: now };
+    return { workType, creditsCharged: creditsFor(weights[workType], before._sum.creditsCharged ?? 0), chargedAt: now };
   }
 
   /** Assignee must be an active technician in a team at the job's site; a head technician picks only from their team. */
@@ -419,6 +400,6 @@ export class JobActionsController {
 }
 
 const LABEL: Record<JobStatus, string> = {
-  todo: 'To Do', in_repair: 'In Repair', waiting_parts: 'Waiting for Parts', unrepairable: 'Cannot Repair', qc_passed: 'Completed / QC', dispatched: 'Returned',
+  todo: 'To Do', in_repair: 'In Repair', waiting_parts: 'Waiting for Parts', unrepairable: 'Cannot Repair', qc_passed: 'Completed / QC', dispatched: 'Returned to customer',
 };
 const label = (s: JobStatus) => LABEL[s];

@@ -19,12 +19,13 @@ export const ROLE_LABEL: Record<Role, string> = {
 };
 
 export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
-  todo: 'Pending',
-  in_repair: 'In repair',
-  waiting_parts: 'Waiting',
-  unrepairable: 'Cannot repair',
-  qc_passed: 'Done',
-  dispatched: 'Returned',
+  // Same names as the columns of the technician board, so a status reads the same on every page.
+  todo: 'To Do',
+  in_repair: 'In Repair',
+  waiting_parts: 'Waiting for Parts',
+  unrepairable: 'Cannot Repair',
+  qc_passed: 'Completed / QC',
+  dispatched: 'Returned to customer',
 };
 
 export const DEVICE_KINDS = ['miner', 'hashboard', 'control_board', 'psu', 'other'] as const;
@@ -84,3 +85,8 @@ export const defaultCurrency = (country: string | null | undefined) => (country 
 
 /** Tax rates are stored in basis points: 700 = 7%. */
 export const fmtTaxRate = (bps: number) => `${(bps / 100).toFixed(bps % 100 ? 2 : 0)}%`;
+
+// Plan payments in crypto (owner's decision 2026-12-02): USDT only, by hand, into one wallet the platform owner sets.
+// The plan's US dollar price is paid as the same number of USDT.
+export const USDT_NETWORKS = ['TRC20 (Tron)', 'BEP20 (BNB Smart Chain)', 'ERC20 (Ethereum)', 'Solana', 'Polygon', 'TON'] as const;
+export type UsdtNetwork = (typeof USDT_NETWORKS)[number];

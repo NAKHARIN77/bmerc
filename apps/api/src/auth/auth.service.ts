@@ -177,6 +177,13 @@ export class AuthService {
     return { email: row.user.email, fullName: row.user.fullName, companyName: row.user.company?.name ?? null };
   }
 
+  /** For the reset-password page: whether the link still works, without using it up. */
+  async resetInfo(token: string) {
+    const row = await this.prisma.userToken.findUnique({ where: { tokenHash: hashToken(token) }, include: { user: true } });
+    if (!row || row.type !== 'password_reset' || row.usedAt || row.expiresAt < new Date() || !row.user.isActive) throw badLink();
+    return { email: row.user.email };
+  }
+
   async acceptInvite(token: string, password: string, ip?: string, userAgent?: string): Promise<Session> {
     const row = await this.consumeToken(token, 'invite');
     await this.setPassword(row.userId, password);

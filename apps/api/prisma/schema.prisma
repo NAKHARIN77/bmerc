@@ -132,11 +132,51 @@ model Invoice {
   confirmedById  String?       @map("confirmed_by_id") @db.Uuid
   createdAt      DateTime      @default(now()) @map("created_at")
 
-  company Company @relation(fields: [companyId], references: [id])
-  plan    Plan?   @relation(fields: [planId], references: [id])
+  company Company       @relation(fields: [companyId], references: [id])
+  plan    Plan?         @relation(fields: [planId], references: [id])
+  slips   InvoiceSlip[]
 
   @@index([companyId])
   @@map("invoices")
+}
+
+// Crypto payment by hand: the platform owner lists the wallets companies may pay into (coin + network + address).
+// The company sends the coins itself, then uploads its transfer slip; the owner checks it and confirms (Pending payments).
+model CryptoWallet {
+  id        String   @id @default(uuid()) @db.Uuid
+  coin      String // e.g. BTC, USDT
+  network   String // e.g. Bitcoin, TRC20 (Tron), ERC20 (Ethereum)
+  address   String
+  note      String? // shown to the payer, e.g. "Send only USDT on Tron"
+  isActive  Boolean  @default(true) @map("is_active")
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("crypto_wallets")
+}
+
+// A transfer slip a company uploaded for a plan invoice. Kept after a rejection, so the history stays.
+// Wallet details are copied, so a later change to the wallet list does not change what was paid into.
+model InvoiceSlip {
+  id           String   @id @default(uuid()) @db.Uuid
+  invoiceId    String   @map("invoice_id") @db.Uuid
+  companyId    String   @map("company_id") @db.Uuid
+  coin         String
+  network      String
+  address      String
+  txid         String? // transaction hash the company typed, if any
+  fileName     String   @map("file_name")
+  contentType  String   @map("content_type")
+  sizeBytes    Int      @map("size_bytes")
+  data         Bytes
+  uploadedById String   @map("uploaded_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+
+  @@index([invoiceId])
+  @@map("invoice_slips")
 }
 
 model User {
@@ -150,6 +190,8 @@ model User {
   isActive        Boolean   @default(true) @map("is_active")
   isPlatformAdmin Boolean   @default(false) @map("is_platform_admin")
   lastLoginAt     DateTime? @map("last_login_at")
+  // When the user was last deactivated. Their seat on the plan stays taken for 30 days after (see common/limits.ts).
+  deactivatedAt   DateTime? @map("deactivated_at")
   createdAt       DateTime  @default(now()) @map("created_at")
 
   company       Company?       @relation(fields: [companyId], references: [id])
@@ -403,7 +445,9 @@ model Job {
   qrPrintLogs QrPrintLog[]
   tests       JobTest[]
   movements   StockMovement[]
-  invoice     JobInvoice?
+  // A voided invoice stays on record; a new one can then be issued. At most one not-void invoice per job
+  // (partial unique index job_invoices_one_live_per_job in the migration).
+  invoices    JobInvoice[]
 
   partRequests PartRequest[]
   chipMaps     JobChipMap[]
@@ -445,7 +489,7 @@ enum PaymentStatus {
 model JobInvoice {
   id            String           @id @default(uuid()) @db.Uuid
   companyId     String           @map("company_id") @db.Uuid
-  jobId         String           @unique @map("job_id") @db.Uuid
+  jobId         String           @map("job_id") @db.Uuid
   number        String // RI-2026-0042, sequential per company via counters (key rinv:2026)
   currency      String // copied from the company when the invoice is created
   taxRateBps    Int              @default(0) @map("tax_rate_bps") // copied from the company

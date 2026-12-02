@@ -237,6 +237,32 @@ describe('Access scope, invites, password reset, view logging (e2e)', () => {
       }
     });
 
+    it('a deactivated user keeps their seat for 30 days, so people cannot be switched on and off (TID-054)', async () => {
+      const eastern = await owner.company.findFirstOrThrow({ where: { name: 'Eastern ASIC Lab' }, select: { id: true } });
+      await owner.subscription.update({ where: { companyId: eastern.id }, data: { overrideLimits: { maxUsers: 2 } } });
+      const ADMIN_E = 'admin@easternasic.demo';
+      const site = await owner.site.findFirstOrThrow({ where: { companyId: eastern.id }, select: { id: true } });
+      try {
+        const a = (await post(ADMIN_E, '/users', { email: `hold-a-${tag}@x.demo`, fullName: 'Seat A', role: 'stock_keeper', siteIds: [site.id] }).expect(201)).body;
+        created.push(a.id);
+        await post(ADMIN_E, `/users/${a.id}/deactivate`).expect(200);
+        // Seat A is still held: nobody new can take it.
+        const full = await post(ADMIN_E, '/users', { email: `hold-b-${tag}@x.demo`, fullName: 'Seat B', role: 'stock_keeper', siteIds: [site.id] }).expect(409);
+        expect(full.body.code).toBe('QUOTA_USERS');
+        expect(full.body.message).toContain('A seat frees up on');
+        // Turning A back on is fine: the seat was theirs.
+        await post(ADMIN_E, `/users/${a.id}/activate`).expect(200);
+        await post(ADMIN_E, `/users/${a.id}/deactivate`).expect(200);
+        // 31 days later the seat is free again, and A can no longer come back while it is taken.
+        await owner.user.update({ where: { id: a.id }, data: { deactivatedAt: new Date(Date.now() - 31 * 86_400_000) } });
+        const b = (await post(ADMIN_E, '/users', { email: `hold-b-${tag}@x.demo`, fullName: 'Seat B', role: 'stock_keeper', siteIds: [site.id] }).expect(201)).body;
+        created.push(b.id);
+        expect((await post(ADMIN_E, `/users/${a.id}/activate`).expect(409)).body.code).toBe('QUOTA_USERS');
+      } finally {
+        await owner.$executeRaw`UPDATE subscriptions SET override_limits = NULL WHERE company_id = ${eastern.id}::uuid`;
+      }
+    });
+
     it('a site manager lists only staff at their sites', async () => {
       const list = (await get('manager@siamhash.demo', '/users').expect(200)).body as Array<{ email: string }>;
       const emails = list.map((u) => u.email);
@@ -273,7 +299,11 @@ describe('Access scope, invites, password reset, view logging (e2e)', () => {
     it('resets the password with the emailed link, once', async () => {
       await http().post('/api/v1/auth/forgot-password').send({ email }).expect(204);
       const token = lastToken(email, '/reset-password');
+      expect((await http().get(`/api/v1/auth/reset-links/${token}`).expect(200)).body).toEqual({ email });
+      const thai = await http().post('/api/v1/auth/reset-password').send({ token, password: 'รหัสผ่านไทย1234' }).expect(400);
+      expect(thai.body.code).toBe('VALIDATION_FAILED'); // keyboard on Thai by mistake
       await http().post('/api/v1/auth/reset-password').send({ token, password: 'NewPass-5678' }).expect(204);
+      expect((await http().get(`/api/v1/auth/reset-links/${token}`).expect(400)).body.code).toBe('INVALID_TOKEN'); // used up
       await login(email, 'OldPass-1234').expect(401);
       await login(email, 'NewPass-5678').expect(200);
       const again = await http().post('/api/v1/auth/reset-password').send({ token, password: 'Third-999999' }).expect(400);

@@ -55,15 +55,27 @@ interface Options {
   body?: unknown;
 }
 
+export const OFFLINE_MESSAGE = "No internet connection. Check your connection, then try again. Nothing was saved.";
+/** A request that gets no answer in this time fails, so a button never spins forever. */
+const TIMEOUT_MS = 30_000;
+
 /** Calls the API through this origin. Refreshes the access token once on 401. */
 export async function api<T>(path: string, opts: Options = {}, retried = false): Promise<T> {
-  const res = await fetch(`/api/v1${path}`, {
-    method: opts.method ?? "GET",
-    headers: opts.body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    credentials: "same-origin",
-    cache: "no-store",
-  });
+  let res: Response;
+  try {
+    res = await fetch(`/api/v1${path}`, {
+      method: opts.method ?? "GET",
+      headers: opts.body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch {
+    // No answer at all: offline, the server cannot be reached, or the timeout above.
+    const offline = typeof navigator !== "undefined" && !navigator.onLine;
+    throw new ApiError(0, "NETWORK", offline ? OFFLINE_MESSAGE : "The server did not answer. Check your connection, then try again.");
+  }
 
   if (res.status === 401 && !retried && !path.startsWith("/auth/")) {
     if (await refreshSession()) return api<T>(path, opts, true);

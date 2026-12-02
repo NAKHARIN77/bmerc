@@ -41,8 +41,25 @@ export async function limitsFor(prisma: PrismaClient, companyId: string): Promis
 /** First day of the current month (UTC). Credits are counted from here for the monthly quota. */
 export const monthStart = (now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 
+/**
+ * A deactivated user keeps their seat for this many days (owner's decision 2026-12-02, test TID-054): otherwise a
+ * company could switch people on and off to have more staff than the plan allows. Reactivating them is always fine.
+ */
+export const SEAT_HOLD_DAYS = 30;
+const DAY_MS = 86_400_000;
+
+/** Users who take a seat: everyone active, plus anyone deactivated in the last 30 days. */
+const seatWhere = (companyId: string, now = new Date()) => ({
+  companyId,
+  OR: [{ isActive: true }, { deactivatedAt: { gt: new Date(now.getTime() - SEAT_HOLD_DAYS * DAY_MS) } }],
+});
+
+/** True when this user still holds a seat after being deactivated, so turning them back on needs no free seat. */
+export const holdsSeat = (u: { isActive: boolean; deactivatedAt: Date | null }, now = new Date()) =>
+  u.isActive || (!!u.deactivatedAt && u.deactivatedAt.getTime() > now.getTime() - SEAT_HOLD_DAYS * DAY_MS);
+
 export async function usageFor(prisma: PrismaClient, companyId: string) {
-  const users = await prisma.user.count({ where: { companyId, isActive: true } });
+  const users = await prisma.user.count({ where: seatWhere(companyId) });
   const [sites, creditsThisMonth] = await withTenantTx(prisma, companyId, async (tx) => [
     await tx.site.count({ where: { status: { not: 'inactive' } } }),
     (await tx.job.aggregate({ where: { chargedAt: { gte: monthStart() } }, _sum: { creditsCharged: true } }))._sum.creditsCharged ?? 0,
@@ -55,9 +72,18 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export async function assertSeat(prisma: PrismaClient, companyId: string) {
   const { maxUsers } = await limitsFor(prisma, companyId);
   if (maxUsers === null) return;
-  const used = await prisma.user.count({ where: { companyId, isActive: true } });
+  const used = await prisma.user.count({ where: seatWhere(companyId) });
   if (used >= maxUsers) {
-    throw conflict('QUOTA_USERS', `Your plan allows ${plural(maxUsers, 'active user')}. Upgrade the plan or deactivate someone first`, { limit: maxUsers, used });
+    // The next seat to come free: the earliest deactivation still inside the 30 days.
+    const next = await prisma.user.findFirst({
+      where: { companyId, isActive: false, deactivatedAt: { gt: new Date(Date.now() - SEAT_HOLD_DAYS * DAY_MS) } },
+      orderBy: { deactivatedAt: 'asc' },
+      select: { fullName: true, deactivatedAt: true },
+    });
+    const freeOn = next?.deactivatedAt ? new Date(next.deactivatedAt.getTime() + SEAT_HOLD_DAYS * DAY_MS) : null;
+    const day = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+    const when = next && freeOn ? ` A seat frees up on ${day(freeOn)}, ${SEAT_HOLD_DAYS} days after ${next.fullName} was deactivated.` : ' Deactivate someone first; their seat frees up 30 days later.';
+    throw conflict('QUOTA_USERS', `Your plan allows ${plural(maxUsers, 'user')}.${when} Upgrade the plan to add someone now`, { limit: maxUsers, used, freeOn });
   }
 }
 

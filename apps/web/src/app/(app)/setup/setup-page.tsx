@@ -6,7 +6,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage, INVITE_EMAIL_FAILED } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { useSession } from "@/lib/session";
-import type { Page, Site, Team, UserRow } from "@/lib/types";
+import type { Site, Team, UserRow } from "@/lib/types";
 import { NoAccess } from "@/components/app-shell";
 import { Alert, Button, ButtonLink, Card, Field, Input, Loading, PageHeader, Select, Table } from "@/components/ui";
 
@@ -210,11 +210,13 @@ function TeamsStep() {
   const router = useRouter();
   const sites = useApi<Site[]>("/sites");
   const teams = useApi<Team[]>("/teams");
-  const users = useApi<Page<UserRow>>("/users?limit=100");
+  // The staff list is a plain array (not paged); reading .items here left the table always empty (test TID-015).
+  const users = useApi<UserRow[]>("/users");
   const t = useSubmit();
   const u = useSubmit();
   const [role, setRole] = useState<Role>("technician");
   const [mailWarning, setMailWarning] = useState(false);
+  const [sent, setSent] = useState<string | null>(null);
   const siteName = (id: string) => sites.data?.find((x) => x.id === id)?.name ?? "—";
 
   async function addTeam(e: FormEvent<HTMLFormElement>) {
@@ -239,8 +241,10 @@ function TeamsStep() {
       siteIds: bySite ? f.getAll("siteIds").map(String) : undefined,
     };
     let mailFailed = false;
+    setSent(null);
     if (await u.run(async () => { mailFailed = (await api<{ emailSent?: boolean }>("/users", { method: "POST", body })).emailSent === false; })) {
       setMailWarning(mailFailed);
+      if (!mailFailed) setSent(`Invite sent to ${body.fullName} (${body.email}). They appear below as "Invite sent" until they set their password.`);
       form.reset();
       users.reload();
       teams.reload();
@@ -341,8 +345,13 @@ function TeamsStep() {
         </form>
         {u.error && <Alert>{u.error}</Alert>}
         {mailWarning && <Alert>{INVITE_EMAIL_FAILED}</Alert>}
+        {sent && (
+          <div role="status" className="mb-4 rounded-lg bg-[#e6f6ef] px-4 py-3 text-sm font-semibold text-success">
+            ✓ {sent}
+          </div>
+        )}
         <Table
-          rows={(users.data?.items ?? []).filter((x) => x.role !== "company_admin")}
+          rows={(users.data ?? []).filter((x) => x.role !== "company_admin")}
           rowKey={(x) => x.id}
           empty="No staff invited yet"
           columns={[

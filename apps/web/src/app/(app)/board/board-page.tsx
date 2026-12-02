@@ -388,7 +388,9 @@ function JobCard(props: {
       <div className="font-semibold text-navy">{j.device.model}</div>
       <div className="mb-1.5 mt-1 text-[13px] text-ink">{j.reportedFault}</div>
       <div className="text-xs text-muted">
-        {j.customer.name} · {WORK_TYPE_LABEL[j.workType]}
+        {j.customer.name}
+        {/* The work type is set at QC from what was recorded, so it means something only from then on. */}
+        {j.status === "qc_passed" && <> · {WORK_TYPE_LABEL[j.workType]}</>}
       </div>
       <div className="mt-1.5 text-xs text-muted">
         Technician: <b className={holder === "You" ? "text-info" : "text-ink"}>{holder}</b>

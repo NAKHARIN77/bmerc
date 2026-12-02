@@ -49,9 +49,13 @@ export function useApi<T>(path: string | null) {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [path]);
+  // A failed background refresh while offline keeps what is on screen (the shell shows an offline notice)
+  // instead of swapping the page for an error box.
+  const err = result?.key === key ? (result?.error ?? null) : null;
+  const keepScreen = err instanceof ApiError && err.code === "NETWORK" && result?.data !== undefined;
   return {
     data: result?.data,
-    error: result?.key === key ? (result?.error ?? null) : null,
+    error: keepScreen ? null : err,
     loading: key !== null && result?.key !== key,
     reload,
   };

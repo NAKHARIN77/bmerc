@@ -90,15 +90,7 @@ export function JobPage() {
                 ["Technician", <TechnicianField key="t" job={j} onSaved={job.reload} />],
                 [
                   "Work type",
-                  <WorkTypeField
-                    key="w"
-                    jobId={j.id}
-                    value={j.workType}
-                    charged={j.creditsCharged}
-                    editable={j.can.work && ["todo", "in_repair", "waiting_parts"].includes(j.status)}
-                    weights={me.creditWeights}
-                    onSaved={job.reload}
-                  />,
+                  <WorkTypeField key="w" value={j.workType} charged={j.creditsCharged} evidence={j.workEvidence} weights={me.creditWeights} />,
                 ],
               ]}
             />

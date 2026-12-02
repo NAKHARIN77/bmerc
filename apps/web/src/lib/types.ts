@@ -101,6 +101,8 @@ export type TestItem = "hb1" | "hb2" | "hb3" | "ctrl" | "psu" | "fan";
 export type TestValue = "pass" | "fail" | "not_tested";
 
 export interface JobDetail extends Omit<JobRow, "tests" | "qrPrintLogs"> {
+  /** Until QC: the work type the job would be charged as now, from what is recorded on it. Null once charged or closed. */
+  workEvidence: { workType: JobRow["workType"]; reason: string } | null;
   unrepairableReason: string | null;
   qcPassedAt: string | null;
   dispatchedAt: string | null;
@@ -378,4 +380,15 @@ export interface BoardDesignSummary {
   chipCount: number;
   tempSensorCount: number;
   version: number;
+}
+
+/** A wallet companies can pay plan invoices into by hand (set by the platform owner). */
+export interface CryptoWallet {
+  id: string;
+  coin: string;
+  network: string;
+  address: string;
+  note: string | null;
+  isActive: boolean;
+  sortOrder: number;
 }

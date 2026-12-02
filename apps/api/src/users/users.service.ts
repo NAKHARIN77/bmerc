@@ -3,7 +3,7 @@ import { DbService } from '../db/db.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthService } from '../auth/auth.service.js';
 import { ApiError, conflict, forbidden, notFound } from '../common/http.js';
-import { assertSeat } from '../common/limits.js';
+import { assertSeat, holdsSeat } from '../common/limits.js';
 import type { Role } from '../generated/prisma/enums.js';
 import { SITE_ROLES, TEAM_ROLES, type AuthUser } from '../auth/auth-user.js';
 
@@ -26,7 +26,7 @@ const invalid = (message: string, field: string) =>
   new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_FAILED', message, [{ path: [field], message }]);
 
 const PUBLIC_FIELDS = {
-  id: true, email: true, fullName: true, role: true, teamId: true, isActive: true, lastLoginAt: true, createdAt: true,
+  id: true, email: true, fullName: true, role: true, teamId: true, isActive: true, deactivatedAt: true, lastLoginAt: true, createdAt: true,
   passwordHash: true,
 } as const;
 
@@ -121,10 +121,11 @@ export class UsersService {
     const target = await this.get(me, id);
     if (id === me.id) throw forbidden('You cannot deactivate your own account');
     if (target.isActive === active) return target;
-    if (active) await this.assertSeatAvailable(me);
+    // Deactivated less than 30 days ago: they still hold their seat, so turning them back on is always allowed.
+    if (active && !holdsSeat(target)) await this.assertSeatAvailable(me);
     else if (target.role === 'company_admin') await this.assertAnotherAdmin(me, id);
 
-    await this.db.raw.user.update({ where: { id }, data: { isActive: active } });
+    await this.db.raw.user.update({ where: { id }, data: { isActive: active, deactivatedAt: active ? null : new Date() } });
     if (!active) {
       await this.db.raw.refreshToken.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
     }
@@ -200,7 +201,7 @@ export class UsersService {
     ]);
     const teamById = new Map(teams.map((t) => [t.id, t]));
     return users.map(({ passwordHash, ...u }) => ({
-      ...(u as Omit<typeof u, 'passwordHash'> & { id: string; email: string; fullName: string; role: Role | null; teamId: string | null; isActive: boolean }),
+      ...(u as Omit<typeof u, 'passwordHash'> & { id: string; email: string; fullName: string; role: Role | null; teamId: string | null; isActive: boolean; deactivatedAt: Date | null }),
       status: passwordHash ? ('active' as const) : ('invited' as const),
       team: u.teamId ? (teamById.get(u.teamId) ?? null) : null,
       siteIds: links.filter((l) => l.userId === u.id).map((l) => l.siteId),

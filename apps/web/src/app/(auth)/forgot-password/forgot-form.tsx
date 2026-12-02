@@ -33,6 +33,9 @@ export function ForgotForm() {
         <p className="text-muted">
           If an account exists for <b className="text-ink">{sentTo}</b>, we sent a link to reset the password. The link works for 1 hour.
         </p>
+        <button type="button" className="mt-4 text-sm font-semibold text-info hover:underline" onClick={() => setSentTo(null)}>
+          Use a different email
+        </button>
         <AuthLink href="/login">Back to log in</AuthLink>
       </div>
     );

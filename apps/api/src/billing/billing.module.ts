@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { BillingController } from './billing.controller.js';
 import { StripeWebhookController } from './stripe-webhook.controller.js';
+import { CryptoBillingController, CryptoPlatformController } from './crypto.controller.js';
 
-@Module({ controllers: [BillingController, StripeWebhookController] })
+@Module({ controllers: [BillingController, StripeWebhookController, CryptoBillingController, CryptoPlatformController] })
 export class BillingModule {}

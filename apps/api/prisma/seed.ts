@@ -200,7 +200,7 @@ async function main() {
     }
   }
   await db.invoice.create({
-    data: { companyId: C, number: 'INV-2026-0011', periodStart, periodEnd, amountCents: 29900, taxRateBps: 700, taxCents: 2093, status: 'paid', dueAt: daysAgo(-7), paidAt: daysAgo(3), paymentRef: 'PayPal demo' },
+    data: { companyId: C, number: 'INV-2026-0011', periodStart, periodEnd, amountCents: 29900, taxRateBps: 700, taxCents: 2093, status: 'paid', dueAt: daysAgo(-7), paidAt: daysAgo(3), paymentRef: 'Card (Stripe) demo' },
   });
 
   // Miner models are platform reference data (migration 20261124120000), kept across reseeds: link to them.

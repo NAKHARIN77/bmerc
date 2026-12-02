@@ -65,6 +65,15 @@ describe('Platform owner console (e2e)', () => {
     expect(overview.revenue).toHaveLength(6);
   });
 
+  it('counts the technicians at each site (teams sit behind row-level security)', async () => {
+    const list = (await get(OWNER, '/platform/companies').expect(200)).body as Array<{ id: string; name: string }>;
+    const siam = list.find((c) => c.name === 'Siam Hash Repair Co.')!;
+    const detail = (await get(OWNER, `/platform/companies/${siam.id}`).expect(200)).body as { sites: Array<{ technicians: number }> };
+    expect(detail.sites.reduce((a, s) => a + s.technicians, 0)).toBeGreaterThan(0);
+    const sites = (await get(OWNER, '/platform/sites').expect(200)).body as Array<{ technicians: number }>;
+    expect(sites.reduce((a, s) => a + s.technicians, 0)).toBeGreaterThan(0);
+  });
+
   it('overrides limits with a reason, logs it, and can go back to the plan', async () => {
     await patch(OWNER, `/platform/companies/${eastern.id}/limits`, { maxJobsPerMonth: 75 }).expect(400); // no reason
     await patch(OWNER, `/platform/companies/${eastern.id}/limits`, { maxJobsPerMonth: 75, reason: 'Agreed pilot' }).expect(200);

@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import type { INestApplication } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
+import { json } from 'express';
 import { AppModule } from './app.module.js';
 
 export function configureApp(app: INestApplication) {
@@ -11,6 +12,12 @@ export function configureApp(app: INestApplication) {
   const trust = process.env.TRUST_PROXY ?? 'loopback';
   app.getHttpAdapter().getInstance().set('trust proxy', trust === 'true' ? true : trust === 'false' ? false : /^\d+$/.test(trust) ? Number(trust) : trust);
   app.use(cookieParser());
+  // A crypto transfer slip (picture or PDF, base64) is larger than the default 100 kB body limit; only that route gets more.
+  // Wrapped in a named function: Nest skips its own JSON parser when it finds a middleware named "jsonParser".
+  const slipJson = json({ limit: '6mb' });
+  app.use(/^\/api\/v1\/billing\/invoices\/[^/]+\/crypto-slip$/, function cryptoSlipBody(req: Parameters<typeof slipJson>[0], res: Parameters<typeof slipJson>[1], next: Parameters<typeof slipJson>[2]) {
+    slipJson(req, res, next);
+  });
   app.enableCors({ origin: process.env.WEB_ORIGIN?.split(',') ?? false, credentials: true });
 }
 

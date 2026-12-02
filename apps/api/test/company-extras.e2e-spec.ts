@@ -60,6 +60,7 @@ describe('Plan billing: checkout, report a transfer, owner confirms (e2e)', () =
   const OWNER = 'owner@bmerc.demo';
   let before: { companyId: string; planId: string; status: string; currentPeriodStart: Date; currentPeriodEnd: Date };
   const made: string[] = [];
+  const wallets: string[] = [];
   let starter: { id: string };
 
   beforeAll(async () => {
@@ -77,9 +78,12 @@ describe('Plan billing: checkout, report a transfer, owner confirms (e2e)', () =
   });
 
   afterAll(async () => {
-    await db.subscription.update({ where: { companyId: before.companyId }, data: { planId: before.planId, status: before.status as never, currentPeriodStart: before.currentPeriodStart, currentPeriodEnd: before.currentPeriodEnd } });
+    // Clean up even when beforeAll stopped half way (e.g. the API did not start), so no test plan is left behind.
+    if (before) await db.subscription.update({ where: { companyId: before.companyId }, data: { planId: before.planId, status: before.status as never, currentPeriodStart: before.currentPeriodStart, currentPeriodEnd: before.currentPeriodEnd } });
+    await db.invoiceSlip.deleteMany({ where: { invoiceId: { in: made } } });
     await db.invoice.deleteMany({ where: { id: { in: made } } });
-    await db.plan.delete({ where: { id: starter.id } });
+    await db.cryptoWallet.deleteMany({ where: { id: { in: wallets } } });
+    if (starter) await db.plan.delete({ where: { id: starter.id } });
     await db.$disconnect();
     await app.close();
   });
@@ -126,6 +130,55 @@ describe('Plan billing: checkout, report a transfer, owner confirms (e2e)', () =
     await db.invoice.update({ where: { id: fresh.id }, data: { status: 'void' } }); // leave the next test a clean start
   });
 
+  it('USDT by hand: the owner sets one wallet, the company attaches its screenshot, the owner checks it', async () => {
+    const before = (await http().get('/api/v1/platform/usdt-wallet').set(as(OWNER)).expect(200)).body.wallet;
+    // Only the owner sets it, only on a listed network.
+    const body = { network: 'TRC20 (Tron)', address: 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE', note: 'Send only USDT on Tron' };
+    await http().put('/api/v1/platform/usdt-wallet').set(as(RAYONG)).send(body).expect(403);
+    await http().put('/api/v1/platform/usdt-wallet').set(as(OWNER)).send({ ...body, network: 'Dogechain' }).expect(400);
+    await http().put('/api/v1/platform/usdt-wallet').set(as(OWNER)).send({ ...body, address: 'not a wallet!' }).expect(400);
+    // Empty address: USDT is not offered.
+    await http().put('/api/v1/platform/usdt-wallet').set(as(OWNER)).send({ network: 'TRC20 (Tron)', address: '' }).expect(200);
+    expect((await http().get('/api/v1/billing/usdt-wallet').set(as(RAYONG)).expect(200)).body.wallet).toBeNull();
+    const old = (await http().put('/api/v1/platform/usdt-wallet').set(as(OWNER)).send({ ...body, address: 'TOldAddressOldAddressOld1234' }).expect(200)).body.wallet;
+    wallets.push(old.id);
+    const w = (await http().put('/api/v1/platform/usdt-wallet').set(as(OWNER)).send(body).expect(200)).body.wallet;
+    wallets.push(w.id);
+    expect(w).toMatchObject({ coin: 'USDT', network: 'TRC20 (Tron)', address: body.address, isActive: true });
+    expect(w.id).not.toBe(old.id); // a new address is a new row; the old one is kept, switched off
+    expect((await http().get('/api/v1/billing/usdt-wallet').set(as(RAYONG)).expect(200)).body.wallet).toMatchObject({ id: w.id });
+    const off = old;
+
+    const inv = (await http().post('/api/v1/billing/checkout').set(as(RAYONG)).send({ planId: starter.id }).expect(201)).body;
+    made.push(inv.id);
+    const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
+    const slip = (path: string, extra: object) => http().post(`/api/v1/billing/invoices/${inv.id}/${path}`).set(as(RAYONG)).send({ walletId: w.id, fileName: 'slip.png', data: png.toString('base64'), ...extra });
+    // Only real pictures or PDFs, only active wallets, only the company's own invoice.
+    expect((await slip('crypto-slip', { data: Buffer.from('<script>alert(1)</script>').toString('base64') }).expect(400)).body.code).toBe('SLIP_TYPE');
+    await slip('crypto-slip', { walletId: off.id }).expect(404);
+    await http().post(`/api/v1/billing/invoices/${inv.id}/crypto-slip`).set(as(ADMIN)).send({ walletId: w.id, fileName: 'x.png', data: png.toString('base64') }).expect(404);
+    const s1 = (await slip('crypto-slip', { txid: 'abc123def456' }).expect(201)).body;
+    expect(s1).toMatchObject({ coin: 'USDT', network: 'TRC20 (Tron)', address: body.address, contentType: 'image/png', txid: 'abc123def456' });
+    expect((await http().get(`/api/v1/billing/invoices/${inv.id}`).set(as(RAYONG)).expect(200)).body).toMatchObject({ status: 'open', reported: true, paymentRef: 'USDT (TRC20 (Tron)) · TX abc123def456' });
+
+    // The owner opens the slip; the company sees its own; nobody else does.
+    const file = await http().get(`/api/v1/platform/invoices/${inv.id}/slip`).set(as(OWNER)).expect(200);
+    expect(file.headers['content-type']).toBe('image/png');
+    expect(file.headers['content-security-policy']).toContain('sandbox');
+    await http().get(`/api/v1/billing/invoices/${inv.id}/slip`).set(as(RAYONG)).expect(200);
+    await http().get(`/api/v1/billing/invoices/${inv.id}/slip`).set(as(ADMIN)).expect(404);
+
+    // Not received: the invoice is open again with nothing reported; the slip stays on record.
+    await http().post(`/api/v1/platform/invoices/${inv.id}/reject`).set(as(OWNER)).send({ reason: 'No such transaction' }).expect(201);
+    expect((await http().get(`/api/v1/billing/invoices/${inv.id}`).set(as(RAYONG)).expect(200)).body).toMatchObject({ status: 'open', reported: false, paymentRef: null });
+    expect((await http().get(`/api/v1/platform/invoices/${inv.id}/slips`).set(as(OWNER)).expect(200)).body).toHaveLength(1);
+    await db.invoice.update({ where: { id: inv.id }, data: { status: 'void' } }); // leave the next test a clean start
+    await db.invoiceSlip.deleteMany({ where: { invoiceId: inv.id } });
+    await db.cryptoWallet.deleteMany({ where: { id: { in: wallets } } });
+    wallets.length = 0;
+    if (before) await db.cryptoWallet.update({ where: { id: before.id }, data: { isActive: true } }); // the owner's own wallet, if one was set
+  });
+
   it('moves the company to the paid plan', async () => {
     const sub = (await http().get('/api/v1/billing/subscription').set(as(RAYONG)).expect(200)).body;
     const pro = sub.plans.find((p: { code: string }) => p.code === 'pro');
@@ -143,8 +196,8 @@ describe('Plan billing: checkout, report a transfer, owner confirms (e2e)', () =
     const pending = (await http().get('/api/v1/platform/invoices?status=open').set(as(OWNER)).expect(200)).body.items;
     expect(pending.find((p: { id: string }) => p.id === a.id)).toBeTruthy();
 
-    // The platform owner can still settle an invoice by hand (e.g. a PayPal payment PayPal held for review).
-    await http().post(`/api/v1/platform/invoices/${a.id}/mark-paid`).set(as(OWNER)).send({ paymentRef: 'PayPal 9AB12345' }).expect(201);
+    // The platform owner settles an invoice by hand (e.g. a USDT transfer checked against the wallet).
+    await http().post(`/api/v1/platform/invoices/${a.id}/mark-paid`).set(as(OWNER)).send({ paymentRef: 'USDT (TRC20 (Tron)) · TX 9AB12345' }).expect(201);
     const after = await db.subscription.findUniqueOrThrow({ where: { companyId: before.companyId }, select: { planId: true, status: true } });
     expect(after).toEqual({ planId: pro.id, status: 'active' });
   });

@@ -42,11 +42,13 @@ export class DevicesController {
         take: 20,
       }),
     ]);
-    const out = new Map<string, (typeof devices)[number] & { matchedBoard: string | null }>();
-    for (const d of devices) out.set(d.id, { ...d, matchedBoard: null });
+    type Found = (typeof devices)[number];
+    const shape = ({ jobs, ...d }: Found, matchedBoard: string | null) => ({ ...d, matchedBoard, jobs: jobs.map(({ invoices, ...j }) => ({ ...j, invoice: invoices[0] ?? null })) });
+    const out = new Map<string, ReturnType<typeof shape>>();
+    for (const d of devices) out.set(d.id, shape(d, null));
     for (const c of comps) {
       const d = c.job.device;
-      if (!out.has(d.id)) out.set(d.id, { ...d, matchedBoard: `${c.component} (${c.serialNo ?? c.replacementSerialNo})` });
+      if (!out.has(d.id)) out.set(d.id, shape(d, `${c.component} (${c.serialNo ?? c.replacementSerialNo})`));
     }
     return [...out.values()];
   }
@@ -88,7 +90,8 @@ const deviceSelect = {
     select: {
       id: true, number: true, status: true, receivedAt: true, reportedFault: true,
       parts: { select: { qty: true, part: { select: { name: true } } } },
-      invoice: { select: { totalCents: true, paidCents: true, currency: true, status: true } },
+      // The job's current invoice (a voided one is replaced by a new one).
+      invoices: { where: { status: { not: 'void' as const } }, take: 1, select: { totalCents: true, paidCents: true, currency: true, status: true } },
     },
   },
 } as const;

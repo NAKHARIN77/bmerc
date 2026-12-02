@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { useSession } from "@/lib/session";
@@ -10,11 +10,14 @@ import { money, vatText, type BillingInvoice } from "@/lib/billing";
 import { NoAccess } from "@/components/app-shell";
 import { Alert, Button, ButtonLink, Card, ErrorState, Facts, Loading, PageHeader, Table } from "@/components/ui";
 import { InvoiceStatus } from "../../invoice-status";
+import type { CryptoWallet } from "@/lib/types";
+import { CryptoPay, usdtAmount } from "./crypto-pay";
 
 /**
  * One plan invoice. Open: prototype "Choose a payment method". Paid: prototype "Receipt".
- * Card: Stripe Checkout (Stripe's own page), confirmed by Stripe's webhook. PayPal: approved on PayPal's page,
- * then captured here when the payer comes back. BMERC takes no bank transfers. Bitcoin is not connected yet.
+ * Card: Stripe Checkout (Stripe's own page), confirmed by Stripe's webhook. BMERC takes no bank transfers and no PayPal
+ * (dropped by the owner 2026-12-02). Crypto: by hand, the company sends coins
+ * to a wallet the platform owner set and attaches the slip; the owner confirms it in Pending payments.
  */
 export function InvoicePage() {
   const { id } = useParams<{ id: string }>();
@@ -43,45 +46,18 @@ function useConfirmingCard(open: boolean, reload: () => void) {
   return { returned, waiting };
 }
 
-type PaypalState = "idle" | "capturing" | "pending" | "not_paid" | "cancelled";
-
-/**
- * Back from PayPal with ?paypal=return&token=<order id>: capture the order once. PayPal sends the payer to
- * ?paypal=cancel when they give up, and nothing is taken then.
- */
-function usePaypalReturn(open: boolean, invoiceId: string, reload: () => void, setError: (e: string | null) => void): PaypalState {
-  const params = useSearchParams();
-  const back = params.get("paypal");
-  const orderId = params.get("token");
-  const started = useRef(false);
-  const [state, setState] = useState<PaypalState>(back === "cancel" ? "cancelled" : "idle");
-  useEffect(() => {
-    if (back !== "return" || !orderId || !open || started.current) return;
-    started.current = true;
-    setState("capturing");
-    api<{ status: "paid" | "pending" | "not_paid" }>(`/billing/invoices/${invoiceId}/paypal-capture`, { method: "POST", body: { orderId } })
-      .then((r) => {
-        if (r.status === "paid") reload();
-        else setState(r.status);
-      })
-      .catch((e) => {
-        setError(errorMessage(e));
-        setState("idle");
-      });
-  }, [back, orderId, open, invoiceId, reload, setError]);
-  return state;
-}
-
 function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
-  const [paypalBusy, setPaypalBusy] = useState(false);
   const [cardBusy, setCardBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const card = useConfirmingCard(i.status === "open", reload);
-  const paypal = usePaypalReturn(i.status === "open", i.id, reload, setError);
   const replaced = useSearchParams().get("replaced");
   const router = useRouter();
   const [refreshing, setRefreshing] = useState(false);
   const stale = !!i.priceChanged;
+  const usdt = useApi<{ wallet: CryptoWallet | null }>(i.status === "open" && !i.reported ? "/billing/usdt-wallet" : null);
+  const wallet = usdt.data?.wallet ?? null;
+  const cryptoOn = !!wallet;
+  const [showCrypto, setShowCrypto] = useState(false);
 
   /** The plan price changed since this invoice was issued: checkout again for an invoice at today's price. */
   async function getUpdatedInvoice() {
@@ -94,18 +70,6 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
     } catch (e) {
       setError(errorMessage(e));
       setRefreshing(false);
-    }
-  }
-
-  async function payWithPaypal() {
-    setPaypalBusy(true);
-    setError(null);
-    try {
-      const { url } = await api<{ url: string }>(`/billing/invoices/${i.id}/pay-paypal`, { method: "POST" });
-      window.location.href = url; // PayPal's page; it sends the person back here afterwards
-    } catch (e) {
-      setError(errorMessage(e));
-      setPaypalBusy(false);
     }
   }
 
@@ -143,20 +107,6 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
           </Alert>
         </div>
       )}
-      {paypal !== "idle" && i.status === "open" && (
-        <div className="mb-4 max-w-[720px]">
-          <Alert tone={paypal === "cancelled" || paypal === "not_paid" ? "neutral" : "warn"}>
-            {
-              {
-                capturing: "Thank you. Confirming your PayPal payment…",
-                pending: "PayPal is reviewing this payment. The invoice updates when PayPal releases it; you do not need to pay again.",
-                not_paid: "PayPal has not taken this payment. Choose a way to pay below.",
-                cancelled: "You left PayPal before paying. Nothing was charged.",
-              }[paypal]
-            }
-          </Alert>
-        </div>
-      )}
       {i.status === "void" ? (
         <Alert tone="neutral">This invoice was cancelled. Choose a plan again on the subscription page.</Alert>
       ) : i.reported ? (
@@ -165,6 +115,9 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
           <p className="mt-2 leading-relaxed text-muted">
             You reported this payment ({i.paymentRef}). BMERC checks it and confirms; the plan starts then. You do not need to do anything else.
           </p>
+          <a href={`/api/v1/billing/invoices/${i.id}/slip`} target="_blank" rel="noopener" className="mt-2 inline-block text-sm font-semibold text-info hover:underline">
+            View the slip you sent
+          </a>
           <div className="mt-3">
             <InvoiceStatus invoice={i} />
           </div>
@@ -184,7 +137,7 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
               </Button>
             </div>
           )}
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid gap-4 md:grid-cols-2">
             <Card className={i.cardPayments ? "" : "opacity-70"}>
               <b className="text-base">Credit or debit card</b>
               <p className="mb-4 mt-2 leading-relaxed text-muted">Pay {money(i.totalCents, i.currency)} on Stripe&apos;s secure page. Your plan starts as soon as the payment goes through.</p>
@@ -192,21 +145,15 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
                 {i.cardPayments ? "Pay by card" : "Available soon"}
               </Button>
             </Card>
-            <Card className={i.paypalPayments ? "" : "opacity-70"}>
-              <b className="text-base">PayPal</b>
-              <p className="mb-4 mt-2 leading-relaxed text-muted">Pay {money(i.totalCents, i.currency)} with your PayPal account, or a card through PayPal. Your plan starts when you finish.</p>
-              <Button className="w-full" busy={paypalBusy || paypal === "capturing"} disabled={!i.paypalPayments || paypal === "pending" || stale} onClick={payWithPaypal}>
-                {i.paypalPayments ? "Pay with PayPal" : "Available soon"}
-              </Button>
-            </Card>
-            <Card className="opacity-70">
-              <b className="text-base">Bitcoin (crypto)</b>
-              <p className="mb-4 mt-2 leading-relaxed text-muted">Send a supported coin to a wallet address</p>
-              <Button className="w-full" disabled>
-                Available soon
+            <Card className={cryptoOn ? "" : "opacity-70"}>
+              <b className="text-base">USDT (crypto)</b>
+              <p className="mb-4 mt-2 leading-relaxed text-muted">Send {usdtAmount(i.totalCents)} USDT{wallet ? ` on ${wallet.network}` : ""}, then upload a screenshot. BMERC checks it and starts your plan.</p>
+              <Button className="w-full" variant={showCrypto ? "secondary" : "primary"} disabled={!cryptoOn || stale} onClick={() => setShowCrypto((v) => !v)}>
+                {cryptoOn ? (showCrypto ? "Hide USDT details" : "Pay with USDT") : "Available soon"}
               </Button>
             </Card>
           </div>
+          {showCrypto && wallet && !stale && <CryptoPay i={i} wallet={wallet} onDone={reload} />}
         </>
       )}
       <Card className="mt-4 max-w-[720px]">

@@ -15,7 +15,13 @@ import { isCountry } from '../common/region.js';
 const REFRESH_COOKIE = 'bmerc_rt';
 /** Holds no secret: tells the web app's proxy that a session exists (the refresh cookie is only sent to /api/v1/auth). */
 const SESSION_HINT_COOKIE = 'bmerc_session';
-const password = z.string().min(8, 'At least 8 characters').max(200);
+// English letters, digits, symbols and spaces only: a Thai character usually means the keyboard was on Thai by
+// mistake, and that password would then fail on the next sign-in with the keyboard on English.
+const password = z
+  .string()
+  .min(8, 'At least 8 characters')
+  .max(200)
+  .regex(/^[\x20-\x7E]+$/, 'Use English letters, numbers and symbols only. Is the keyboard set to Thai?');
 const RegisterBody = z.object({
   companyName: z.string().trim().min(2).max(200),
   country: z.string({ error: 'Choose a country' }).refine(isCountry, 'Choose a country'),
@@ -85,6 +91,13 @@ export class AuthController {
   async resetPassword(@Body() body: unknown, @Req() req: Request) {
     const b = parse(TokenPasswordBody, body);
     await this.auth.resetPassword(b.token, b.password, req.ip);
+  }
+
+  /** Reset-password page: tells a used or expired link apart before the user types a new password. */
+  @Public()
+  @Get('reset-links/:token')
+  resetInfo(@Param('token') t: string) {
+    return this.auth.resetInfo(parse(token, t));
   }
 
   /** Accept-invite page: shows who the invite is for before the user sets a password. */

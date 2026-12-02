@@ -39,6 +39,7 @@ export function SetPasswordForm({ submitLabel, onSubmit }: { submitLabel: string
     const f = new FormData(e.currentTarget);
     const password = String(f.get("password") ?? "");
     if (password.length < MIN_PASSWORD) return setError(`Use at least ${MIN_PASSWORD} characters.`);
+    if (!/^[\x20-\x7E]+$/.test(password)) return setError("Use English letters, numbers and symbols only. Is the keyboard set to Thai?");
     if (password !== f.get("confirm")) return setError("The two passwords do not match.");
     setBusy(true);
     setError(null);

@@ -5,12 +5,13 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Role } from "@bmerc/shared";
 import { Avatar, RoleBadge, roleDoes, roleKey, roleLabel, roleStyle, workplace } from "./role";
-import { SessionProvider, useSession } from "@/lib/session";
+import { SessionProvider, useSession, WELCOME_HIDDEN_PREFIX } from "@/lib/session";
 import { Icon, type IconName } from "./icons";
 import { Button, ButtonLink, Card } from "./ui";
 import { useApi } from "@/lib/use-api";
 import type { Me, PartRequestNews, Usage } from "@/lib/types";
-import { api } from "@/lib/api";
+import { api, OFFLINE_MESSAGE } from "@/lib/api";
+import { FreshPage } from "./fresh-page";
 
 interface NavItem {
   label: string;
@@ -94,6 +95,7 @@ const OWNER_NAV: Array<{ group: string; items: NavItem[] }> = [
     group: "Setup",
     items: [
       { label: "Plans", href: "/platform/plans", icon: "doc", roles: "all" },
+      { label: "USDT wallet", href: "/platform/crypto", icon: "lock", roles: "all" },
       { label: "Miner models", href: "/platform/models", icon: "box", roles: "all" },
       { label: "Audit log", href: "/platform/audit", icon: "list", roles: "all" },
     ],
@@ -231,20 +233,42 @@ function Shell({ children }: { children: ReactNode }) {
 
       <main className={`ml-[72px] min-h-screen pt-16 transition-[margin] ${mainMargin}`}>
         <div className="px-4 pb-12 pt-6 sm:px-6">
+          <OfflineBanner />
           <QuotaBanner />
           {!!news.data?.length && <PartNews rows={news.data} />}
           {home && <Welcome me={me} />}
           {!menuPage && <BackLink pathname={pathname} home={homeHref} />}
-          {children}
+          <FreshPage>{children}</FreshPage>
         </div>
       </main>
     </div>
   );
 }
 
+/** Shown while the browser has no internet: what is on screen stays, but nothing can be saved until it is back. */
+function OfflineBanner() {
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    const update = () => setOffline(!navigator.onLine);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+  if (!offline) return null;
+  return (
+    <div role="alert" className="mb-4 rounded-lg bg-[#fde8e8] px-4 py-3 text-sm font-semibold text-danger">
+      {OFFLINE_MESSAGE}
+    </div>
+  );
+}
+
 /** On the home page: who is signed in, their role and what that role does. Can be hidden until the next sign-in. */
 function Welcome({ me }: { me: Me }) {
-  const key = `bmerc.welcome.${me.id}`;
+  const key = `${WELCOME_HIDDEN_PREFIX}${me.id}`;
   const [hidden, setHidden] = useState(() => {
     try {
       return sessionStorage.getItem(key) === "hidden";
@@ -403,7 +427,7 @@ export function NoAccess() {
 // Pages that exist, so "Back" without browser history can fall back to the nearest real parent page.
 const ROUTES = [
   "/account/password", "/board", "/customers", "/customers/[id]", "/dashboard", "/devices", "/devices/[id]", "/job-cards", "/jobs",
-  "/jobs/[id]", "/miner-models", "/parts", "/parts/[id]", "/platform/audit", "/platform/companies/[id]", "/platform/health",
+  "/jobs/[id]", "/miner-models", "/parts", "/parts/[id]", "/platform/audit", "/platform/companies/[id]", "/platform/crypto", "/platform/health",
   "/platform/models", "/platform/payments", "/platform/pending", "/platform/plans", "/platform/quotas", "/platform/quotas/[id]",
   "/platform/reports", "/platform/revenue", "/platform/sites", "/repair-invoices/[id]", "/reports", "/scan", "/settings/company",
   "/setup", "/sites", "/sites/[id]", "/stock", "/stock/requests", "/stock/transfers", "/subscription", "/team", "/teams",
