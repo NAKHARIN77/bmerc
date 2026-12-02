@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Icon } from "@/components/icons";
+import { FreshPage } from "@/components/fresh-page";
 
 // Split screen from the prototype's log-in page: the workbench photo (light overlay so it stays clearly visible) left, form card right.
 export default function AuthLayout({ children }: LayoutProps<"/">) {
@@ -17,7 +18,7 @@ export default function AuthLayout({ children }: LayoutProps<"/">) {
         </Link>
         <div className="w-full max-w-[400px] rounded-xl bg-white p-8 shadow-[0_1px_2px_rgba(0,0,0,.05)]">
           <Link href="/" className="mb-6 block text-base font-bold text-navy lg:hidden">BMERC</Link>
-          {children}
+          <FreshPage>{children}</FreshPage>
         </div>
       </div>
     </div>

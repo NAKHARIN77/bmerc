@@ -63,7 +63,7 @@ function Pending() {
     <>
       <PageHeader
         title="Pending payments"
-        subtitle="Plan invoices not paid yet. Card and PayPal payments confirm themselves; confirm here only a payment that was held for review or made outside BMERC"
+        subtitle="Plan invoices not paid yet. Card payments confirm themselves. USDT payments need you: open the slip, check the USDT arrived in the wallet, then press Money received"
         actions={
           <ButtonLink href="/platform/payments" variant="secondary">
             All payments
@@ -113,6 +113,10 @@ function Pending() {
                           <span className="text-ink">
                             Reported {fmtDate(i.slipUploadedAt)}
                             {i.paymentRef && <> · <b>{i.paymentRef}</b></>}
+                            {" · "}
+                            <a href={`/api/v1/platform/invoices/${i.id}/slip`} target="_blank" rel="noopener" className="font-semibold text-info hover:underline">
+                              View slip
+                            </a>
                           </span>
                         ) : k === "overdue" ? (
                           <span className="font-semibold text-danger">
@@ -149,7 +153,7 @@ function Pending() {
                   {confirming === i.id && (
                     <div className="mt-3 rounded-lg bg-[#f5f8ff] p-3.5">
                       <label htmlFor={`ref-${i.id}`} className="mb-1.5 block text-xs font-medium text-muted">
-                        How was it paid? Method and reference, e.g. PayPal 9AB12345CD678901E
+                        How was it paid? Method and reference, e.g. USDT TRC20 · TX 3f5a…c91e
                       </label>
                       <div className="flex flex-wrap gap-2">
                         <Input id={`ref-${i.id}`} className="min-w-[220px] flex-1" value={ref} onChange={(e) => setRef(e.target.value)} autoFocus />

@@ -168,21 +168,19 @@ describe('Repair workflow, stock and device history (e2e)', () => {
   it('passes QC with a random QR code; only customer-facing staff return it; closed jobs are locked', async () => {
     const id = jobs[0];
     creditsBefore = await credits();
-    // The work type sets the credits; it can change until QC. Board repair = 5 under the default weights.
-    expect((await get(ADMIN, `/jobs/${id}`).expect(200)).body.workType).toBe('inspection');
-    await patch(TECH, `/jobs/${id}/work-type`, { workType: 'warp_drive' }).expect(400);
-    await patch(TECH, `/jobs/${id}/work-type`, { workType: 'board_repair' }).expect(200);
+    // Nobody picks the work type: it comes from what was recorded. Board repair = 5 under the default weights.
+    await patch(TECH, `/jobs/${id}/work-type`, { workType: 'inspection' }).expect(404); // the old manual choice is gone
     await put(TECH, `/jobs/${id}/components`, [
       { component: 'Hashboard 2', serialNo: `HB-${tag}`, replacementSerialNo: `HBN-${tag}`, workDone: 'Swapped board', result: 'replaced' },
     ]).expect(200);
+    expect((await get(ADMIN, `/jobs/${id}`).expect(200)).body.workEvidence).toEqual({ workType: 'board_repair', reason: 'Hashboard 2 replaced' });
     const qc = await post(TECH, `/jobs/${id}/transition`, { to: 'qc_passed' }).expect(201);
     expect(qc.body.qrCode).toMatch(/^BMERC-[A-Z0-9]{8}$/);
     await post(TECH, `/jobs/${id}/transition`, { to: 'dispatched' }).expect(403);
     await post(ADMIN, `/jobs/${id}/transition`, { to: 'dispatched' }).expect(201);
     await post(ADMIN, `/jobs/${id}/parts`, { partId: part, qty: 1 }).expect(403);
-    expect((await patch(ADMIN, `/jobs/${id}/work-type`, { workType: 'inspection' }).expect(409)).body.code).toBe('JOB_CHARGED');
     const job = (await get(ADMIN, `/jobs/${id}`).expect(200)).body;
-    expect(job.creditsCharged).toBe(5);
+    expect(job).toMatchObject({ workType: 'board_repair', creditsCharged: 5, workEvidence: null });
     expect(await credits()).toBe(creditsBefore + 5);
     const changes = job.events.filter((e: { fromStatus: string | null; toStatus: string }) => e.fromStatus !== e.toStatus).map((e: { toStatus: string }) => e.toStatus);
     expect(changes).toEqual(['todo', 'in_repair', 'waiting_parts', 'in_repair', 'waiting_parts', 'in_repair', 'waiting_parts', 'in_repair', 'waiting_parts', 'in_repair', 'qc_passed', 'dispatched']);
@@ -209,7 +207,7 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     await post(TECH, `/jobs/${again}/transition`, { to: 'qc_passed' }).expect(201);
     expect((await get(ADMIN, `/jobs/${again}`).expect(200)).body.creditsCharged).toBe(0);
 
-    const r = await receive(ADMIN, `T-${tag}-3`, { workType: 'chip_replacement' }).expect(201);
+    const r = await receive(ADMIN, `T-${tag}-3`).expect(201);
     jobs.push(r.body.id);
     await post(TECH, `/jobs/${r.body.id}/transition`, { to: 'in_repair' }).expect(201);
     await post(TECH, `/jobs/${r.body.id}/transition`, { to: 'unrepairable', reason: 'Board burnt' }).expect(201);
@@ -292,6 +290,19 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     expect((await post(ADMIN, `/job-invoices/${inv.id}/payments`, { amountCents: 114_000, method: 'bank_transfer', reference: 'KB 1' }).expect(201)).body.status).toBe('paid');
     expect((await get(ADMIN, `/jobs/${id}`).expect(200)).body.invoice).toMatchObject({ status: 'paid', paidCents: 214_000 });
     await get(MANAGER, `/job-invoices/${inv.id}`).expect(404); // not the manager's site
+  });
+
+  it('a voided invoice stays on record and the job can be billed again', async () => {
+    const id = jobs[1];
+    const body = { lines: [{ kind: 'labor', description: 'Repair labor', qty: 1, unitPriceCents: 10_000 }] };
+    const first = (await post(ADMIN, `/jobs/${id}/invoice`, body).expect(201)).body;
+    await post(ADMIN, `/job-invoices/${first.id}/void`, { reason: 'Wrong price' }).expect(201);
+    expect((await get(ADMIN, `/jobs/${id}`).expect(200)).body.invoice).toBeNull();
+    const second = (await post(ADMIN, `/jobs/${id}/invoice`, body).expect(201)).body;
+    expect(second.number).not.toBe(first.number);
+    expect((await get(ADMIN, `/jobs/${id}`).expect(200)).body.invoice).toMatchObject({ id: second.id, status: 'unpaid' });
+    expect((await get(ADMIN, `/job-invoices/${first.id}`).expect(200)).body.status).toBe('void');
+    expect((await post(ADMIN, `/jobs/${id}/invoice`, body).expect(409)).body.code).toBe('INVOICE_EXISTS');
   });
 
   it('stock in and adjust need the right role; adjust needs a reason', async () => {

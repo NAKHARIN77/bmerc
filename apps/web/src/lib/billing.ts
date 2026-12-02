@@ -36,8 +36,6 @@ export interface BillingSubscription {
 export interface BillingInvoice {
   /** Card payments through Stripe are set up (STRIPE_SECRET_KEY on the API). */
   cardPayments?: boolean;
-  /** PayPal Checkout is set up (PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET on the API). */
-  paypalPayments?: boolean;
   /** Unpaid and priced differently from the plan today; it cannot be paid, checkout issues a new one. */
   priceChanged?: boolean;
   id: string;

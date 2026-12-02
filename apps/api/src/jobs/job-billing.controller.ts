@@ -52,7 +52,7 @@ export class JobBillingController {
     private readonly audit: AuditService,
   ) {}
 
-  /** Issue the job's invoice. One per job. */
+  /** Issue the job's invoice. One per job, apart from voided ones. */
   @Post('jobs/:id/invoice')
   async create(@CurrentUser() me: AuthUser, @Param('id') id: string, @Body() body: unknown, @Req() req: Request) {
     const b = parse(InvoiceBody, body);
@@ -60,9 +60,13 @@ export class JobBillingController {
     const company = await this.db.raw.company.findUniqueOrThrow({ where: { id: companyId }, select: { currency: true, taxRateBps: true, timezone: true } });
     const year = Number(new Intl.DateTimeFormat('en', { timeZone: company.timezone, year: 'numeric' }).format(new Date()));
     const inv = await this.db.tenantTx(me, async (tx) => {
-      const job = await tx.job.findFirst({ where: { AND: [{ id: parse(uuid, id) }, jobScope(me)] }, select: { id: true, number: true, invoice: { select: { id: true } } } });
+      const job = await tx.job.findFirst({
+        where: { AND: [{ id: parse(uuid, id) }, jobScope(me)] },
+        select: { id: true, number: true, invoices: { where: { status: { not: 'void' } }, select: { id: true } } },
+      });
       if (!job) throw notFound('Job');
-      if (job.invoice) throw conflict('INVOICE_EXISTS', 'This job already has an invoice', { id: job.invoice.id });
+      // A voided invoice does not count: the job can be billed again with a new number.
+      if (job.invoices.length) throw conflict('INVOICE_EXISTS', 'This job already has an invoice', { id: job.invoices[0].id });
       await this.checkParts(tx, job.id, b.lines);
       const [{ value }] = await tx.$queryRaw<Array<{ value: number }>>`
         INSERT INTO counters (company_id, key, value) VALUES (${companyId}::uuid, ${`rinv:${year}`}, 1)

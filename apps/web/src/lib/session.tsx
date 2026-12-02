@@ -15,6 +15,17 @@ interface Session {
 
 const SessionContext = createContext<Session | null>(null);
 
+/** Session key that hides the home page welcome box. Cleared at log out, so it shows again after the next sign-in. */
+export const WELCOME_HIDDEN_PREFIX = "bmerc.welcome.";
+
+function clearWelcomeHidden() {
+  try {
+    for (const k of Object.keys(sessionStorage)) if (k.startsWith(WELCOME_HIDDEN_PREFIX)) sessionStorage.removeItem(k);
+  } catch {
+    /* storage blocked: nothing was kept */
+  }
+}
+
 /** Loads /me once for the signed-in area. Children render only after it arrives. */
 export function SessionProvider({ children, fallback }: { children: ReactNode; fallback: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
@@ -33,6 +44,7 @@ export function SessionProvider({ children, fallback }: { children: ReactNode; f
 
   const logout = useCallback(async () => {
     await api("/auth/logout", { method: "POST" }).catch(() => undefined);
+    clearWelcomeHidden();
     // Full page load on purpose: drops every bit of the signed-in user's data held in memory.
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.assign("/login");

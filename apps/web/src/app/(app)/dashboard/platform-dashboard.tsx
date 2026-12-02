@@ -21,6 +21,8 @@ export function PlatformDashboard() {
   const list = companies.data;
   const active = o.companies.active ?? 0;
   const suspended = o.companies.suspended ?? 0;
+  // Same rule as "Paying companies" on the Revenue page, so the two pages agree.
+  const paying = list.filter((c) => c.payment === "Paid" && (c.plan?.priceCents ?? 0) > 0).length;
   const attention = list.filter((c) => c.payment === "Overdue" || c.payment === "Due" || c.status !== "active");
 
   // Revenue line (prototype: six months, points on a 600 × 200 box).
@@ -39,7 +41,7 @@ export function PlatformDashboard() {
     <>
       <PageHeader title="Platform overview" subtitle="All companies combined. Open a company to see its sites" />
       <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Kpi label="Companies" value={list.length} caption={`${active} active, ${suspended} suspended`} icon="building" />
+        <Kpi label="Companies" value={list.length} caption={`${active} active, ${suspended} suspended · ${paying} on a paid plan`} icon="building" />
         <Kpi label="Open jobs" value={o.jobs.open} caption="Across all companies" tone="info" icon="wrench" />
         <Kpi label="Collected" value={usd(o.collectedThisMonthCents)} caption="Paid this month" tone="success" />
         <Kpi label="Pending payments" value={o.pendingPayments} caption="Waiting to confirm" tone="warn" />

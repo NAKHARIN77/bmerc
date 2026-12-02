@@ -10,6 +10,7 @@ import { canSeeSite, jobScope } from '../auth/scope.js';
 import { LogView } from '../audit/log-view.js';
 import { JobStatus } from '../generated/prisma/enums.js';
 import { allowedActions } from './permissions.js';
+import { workTypeOf } from './work-type.js';
 
 const JobsQuery = PageQuery.extend({
   status: z.enum(JobStatus).optional(),
@@ -174,7 +175,8 @@ export class JobsController {
         components: { select: { id: true, component: true, serialNo: true, replacementSerialNo: true, workDone: true, result: true } },
         tests: { select: { id: true, testedOn: true, testedById: true, workDone: true, results: true, passed: true, createdAt: true }, orderBy: { createdAt: 'desc' } },
         qrPrintLogs: { select: { id: true, printedBy: true, copies: true, printedAt: true }, orderBy: { id: 'desc' } },
-        invoice: { select: { id: true, number: true, status: true, currency: true, totalCents: true, paidCents: true } },
+        // The current invoice; a voided one stays on record but no longer counts, so a new one can be issued.
+        invoices: { where: { status: { not: 'void' } }, take: 1, select: { id: true, number: true, status: true, currency: true, totalCents: true, paidCents: true } },
         chipMaps: { select: { id: true, label: true, boardSerialNo: true, taasDesignId: true, designVersion: true, designName: true, layout: true, chipStatus: true, note: true, updatedAt: true }, orderBy: { createdAt: 'asc' } },
       },
     });
@@ -183,9 +185,14 @@ export class JobsController {
     const actors = new Map(
       (await this.db.raw.user.findMany({ where: { id: { in: actorIds }, companyId: me.companyId! }, select: { id: true, fullName: true } })).map((u) => [u.id, u.fullName]),
     );
-    const { assigneeId, siteId, ...rest } = job;
+    const { assigneeId, siteId, invoices, ...rest } = job;
+    // Until QC: the work type (and credits) the job would be charged as now, from what is recorded on it.
+    const open = job.status === 'todo' || job.status === 'in_repair' || job.status === 'waiting_parts';
+    const workEvidence = open ? await this.db.tenantTx(me, (tx) => workTypeOf(tx, job.id)) : null;
     return {
       ...rest,
+      workEvidence,
+      invoice: invoices[0] ?? null,
       events: job.events.map((e) => ({ ...e, id: e.id.toString(), by: e.actorId ? (actors.get(e.actorId) ?? null) : null })),
       tests: job.tests.map(({ testedById, ...t }) => ({ ...t, testedBy: actors.get(testedById) ?? null })),
       qrPrintLogs: job.qrPrintLogs.map(({ printedBy, ...l }) => ({ ...l, id: l.id.toString(), by: actors.get(printedBy) ?? null })),
