@@ -4,7 +4,6 @@ import jsQR from "jsqr";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorMessage } from "@/lib/api";
 import { Alert, Button, ButtonLink, Card, Field, Input, PageHeader } from "@/components/ui";
 import { useSession } from "@/lib/session";
 
@@ -24,9 +23,12 @@ export function ScanPage() {
   // Bumped to start the camera again: the "Restart camera" button, or coming back to a page the browser kept.
   const [attempt, setAttempt] = useState(0);
 
-  /** True when the device was found and the page is moving on; false lets the camera keep scanning. */
+  /**
+   * Opens the device straight away: the history page finds it by its code in one request (on a slow connection
+   * that is one wait instead of two). True when the page is moving on; false lets the camera keep scanning.
+   */
   const lookUp = useCallback(
-    async (raw: string): Promise<boolean> => {
+    async (raw: string, replace = false): Promise<boolean> => {
       const code = raw.match(CODE)?.[0]?.toUpperCase();
       if (!code) {
         setError("That is not a BMERC label. The code looks like BMERC-7K3QX9MD.");
@@ -36,17 +38,10 @@ export function ScanPage() {
       looking.current = true;
       setBusy(true);
       setError(null);
-      try {
-        const d = await api<{ id: string }>(`/devices/by-qr/${code}`);
-        // push (not replace) so Back returns here and the camera starts again for the next label.
-        router.push(`/devices/${d.id}`);
-        return true;
-      } catch (e) {
-        setError(errorMessage(e));
-        looking.current = false;
-        setBusy(false);
-        return false;
-      }
+      // push (not replace) so Back returns here and the camera starts again for the next label.
+      if (replace) router.replace(`/devices/qr/${code}`);
+      else router.push(`/devices/qr/${code}`);
+      return true;
     },
     [router],
   );
@@ -54,7 +49,7 @@ export function ScanPage() {
   // Opened from a phone camera: the label's URL carries the code.
   useEffect(() => {
     if (!fromUrl) return;
-    const t = setTimeout(() => void lookUp(fromUrl), 0);
+    const t = setTimeout(() => void lookUp(fromUrl, true), 0);
     return () => clearTimeout(t);
   }, [fromUrl, lookUp]);
 

@@ -2,7 +2,7 @@
 
 import QRCode from "qrcode";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { api, errorMessage } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
@@ -23,6 +23,8 @@ const PRINT_CSS = `
   #printlabel > div { border: 0 !important; border-radius: 0 !important; }
 }`;
 
+const noSubscribe = () => () => {};
+
 /** Print QR label (prototype "qrprint"). The QR links to /scan?code=…, so any phone camera opens the device history after log-in. */
 export function LabelPage() {
   const { id } = useParams<{ id: string }>();
@@ -37,6 +39,11 @@ export function LabelPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const code = d.data?.qrCode ?? null;
+
+  // Read in the browser only (the page is client-rendered), for the link the label carries.
+  const origin = useSyncExternalStore(noSubscribe, () => window.location.origin, () => "");
+  const host = origin.replace(/^https?:\/\//, "");
+  const link = code && origin ? `${origin}/scan?code=${code}` : "";
 
   useEffect(() => {
     if (!code) return;
@@ -121,6 +128,13 @@ export function LabelPage() {
         <Card className="text-center">
           {label}
           <p className="mt-3 text-xs text-muted">Label preview at 50 × 30 mm</p>
+          <p className="mt-1 break-all text-xs text-muted">QR opens: {link}</p>
+          {/* A label made on localhost links to the phone itself, so scanning it opens nothing. */}
+          {/^(localhost|127\.|\[::1\])/.test(host) && (
+            <div className="mt-3 text-left">
+              <Alert tone="warn">This page is open as {host}, so a phone cannot open this label. Open the site by the computer&apos;s network address (for example http://192.168.1.53:3001) and print the label from there.</Alert>
+            </div>
+          )}
         </Card>
         <Card>
           <Field label="Job passed QC">

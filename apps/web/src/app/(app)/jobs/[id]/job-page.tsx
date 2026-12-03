@@ -3,16 +3,21 @@
 import { MinerSpec } from "@/components/miner-spec";
 import { WorkTypeField } from "@/components/work-type";
 import { ChipMapsCard } from "@/components/chip-map";
-import { JOB_STATUS_LABEL, type JobStatus } from "@bmerc/shared";
+import { JobPhotosCard } from "@/components/job-photos";
+import { AddressBlock, CopyAddressButton } from "@/components/shipping-address";
+import { Icon } from "@/components/icons";
+import { addressLines } from "@/lib/address";
+import { FaultBox, HistoryList, IconFact } from "./job-overview";
+import Link from "next/link";
+import type { JobStatus } from "@bmerc/shared";
 import { useParams, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { useSession } from "@/lib/session";
-import { fmtDateTime } from "@/lib/format";
 import type { Assignee, ComponentResult, JobDetail } from "@/lib/types";
 import { StatusChip } from "@/components/chips";
-import { Alert, ButtonLink, Card, Chip, ErrorState, Facts, Loading, PageHeader, Select, Table } from "@/components/ui";
+import { Alert, Button, ButtonLink, Card, Chip, ErrorState, Facts, Loading, PageHeader, Select, Table, Textarea } from "@/components/ui";
 
 // Prototype timeline: ● for steps reached, ○ (muted) for the rest.
 const STEPS = ["Intake", "Diagnosis", "Repair", "QC test", "Ready for release"] as const;
@@ -46,99 +51,81 @@ export function JobPage() {
   }
   if (!job.data) return <Loading />;
   const j = job.data;
-  const testable = j.can.work && (j.status === "in_repair" || j.status === "waiting_parts");
-
   return (
     <>
       <PageHeader
         title={`Job ${j.number}`}
         subtitle={`${j.device.model} · ${j.customer.name} · ${j.site.name}`}
-        actions={
-          <>
-            {back}
-            {testable && (
-              <ButtonLink href={`/jobs/${j.id}/test`} variant="secondary">
-                Record test
-              </ButtonLink>
-            )}
-            {j.status !== "dispatched" && <ButtonLink href="/board">Update status</ButtonLink>}
-          </>
-        }
+        actions={back}
       />
-      {received && (
+      {received && j.status === "todo" && (
         <div className="mb-4 rounded-lg bg-[#d1fae5] px-4 py-3 font-semibold text-success">
           Job {j.number} received. It is now in To Do on the technician board.
         </div>
       )}
+      <WorkCard job={j} onSaved={job.reload} />
       <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
         <Card>
-          <b className="text-base">Device and fault</b>
-          <div className="mt-4">
-            <Facts
-              items={[
-                [
-                  "Model",
-                  <span key="m">
-                    {j.device.model}
-                    {j.device.minerModel && <MinerSpec model={j.device.minerModel} className="mt-0.5 font-normal" />}
-                  </span>,
-                ],
-                ["Serial number", j.device.serialNo],
-                ["Hashrate", j.device.hashrateTh ? `${Number(j.device.hashrateTh)} TH/s` : "—"],
-                ["Status", <StatusChip key="s" status={j.status} />],
-                ["Reported fault", j.reportedFault ?? "—"],
-                ["Technician", <TechnicianField key="t" job={j} onSaved={job.reload} />],
-                [
-                  "Work type",
-                  <WorkTypeField key="w" value={j.workType} charged={j.creditsCharged} evidence={j.workEvidence} weights={me.creditWeights} />,
-                ],
-              ]}
-            />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <b className="text-base">Device and fault</b>
+            <StatusChip status={j.status} />
           </div>
-          {j.unrepairableReason && (
-            <div className="mt-4">
-              <Alert>Cannot repair: {j.unrepairableReason}</Alert>
-            </div>
+          <div className="mt-3">
+            <div className="text-lg font-bold text-navy">{j.device.model}</div>
+            {j.device.minerModel && <MinerSpec model={j.device.minerModel} className="text-sm text-muted" />}
+          </div>
+          <div className="mt-4">
+            <FaultBox fault={j.reportedFault} unrepairable={j.unrepairableReason} />
+          </div>
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            <IconFact icon="qr" label="Serial number">
+              <span className="font-mono">{j.device.serialNo}</span>
+            </IconFact>
+            <IconFact icon="zap" label="Hashrate">
+              {j.device.hashrateTh ? `${Number(j.device.hashrateTh)} TH/s` : "—"}
+            </IconFact>
+            <IconFact icon="user" label="Technician">
+              <TechnicianField job={j} onSaved={job.reload} />
+            </IconFact>
+            <IconFact icon="wrench" label="Work type">
+              <WorkTypeField value={j.workType} charged={j.creditsCharged} evidence={j.workEvidence} weights={me.creditWeights} />
+            </IconFact>
+          </div>
+          <b className="mb-2 mt-6 block text-base">Parts used</b>
+          {j.parts.length === 0 ? (
+            <p className="text-sm text-muted">No parts used yet</p>
+          ) : (
+            <ul className="divide-y divide-line">
+              {j.parts.map((p) => (
+                <li key={p.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+                  <span className="min-w-0">
+                    <span className="font-medium text-ink">{p.part.name}</span>
+                    <span className="ml-2 text-xs text-muted">{p.part.sku}</span>
+                  </span>
+                  <span className="font-semibold text-navy">× {p.qty}</span>
+                </li>
+              ))}
+            </ul>
           )}
-          <b className="mb-3 mt-6 block text-base">Parts used</b>
-          <Table
-            rows={j.parts}
-            rowKey={(p) => p.id}
-            empty="No parts used yet"
-            columns={[
-              { header: "Part", cell: (p) => p.part.name },
-              { header: "Qty", emphasis: true, cell: (p) => p.qty },
-              { header: "SKU", cell: (p) => p.part.sku },
-            ]}
-          />
         </Card>
         <Card>
           <b className="text-base">Timeline</b>
-          <div className="mt-4 leading-[2.2]">
+          <div className="mt-3 leading-[1.9]">
             {STEPS.map((step, i) => (
               <div key={step} className={i < REACHED[j.status] ? "" : "text-muted"}>
                 {i < REACHED[j.status] ? "●" : "○"} {step}
               </div>
             ))}
           </div>
-          <b className="mt-5 block text-sm">History</b>
-          <ol className="mt-2 space-y-3 border-l-2 border-soft pl-4 text-sm">
-            {j.events.map((e) => (
-              <li key={e.id}>
-                <div className="font-semibold text-ink">
-                  {e.fromStatus === null ? "Received" : e.fromStatus === e.toStatus ? (e.note ?? "Updated") : JOB_STATUS_LABEL[e.toStatus]}
-                </div>
-                {e.note && e.fromStatus !== e.toStatus && (e.fromStatus !== null || e.note !== "Device received") && <div className="text-ink">{e.note}</div>}
-                <div className="text-xs text-muted">
-                  {fmtDateTime(e.createdAt)}
-                  {e.by ? ` · ${e.by}` : ""}
-                </div>
-              </li>
-            ))}
-          </ol>
+          <div className="mt-5 flex items-center justify-between">
+            <b className="text-sm">History</b>
+            <span className="text-xs text-muted">Newest first</span>
+          </div>
+          <HistoryList events={j.events} />
         </Card>
       </div>
 
+      <JobPhotosCard jobId={j.id} />
       <Card className="mt-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <b className="text-base">QR label for this device</b>
@@ -245,5 +232,178 @@ function TechnicianField({ job: j, onSaved }: { job: JobDetail; onSaved: () => v
       </Select>
       {error && <span className="mt-1 block text-xs font-normal text-danger">{error}</span>}
     </span>
+  );
+}
+
+/**
+ * The same controls as the job's card on the bench board, so a technician can move the job on from here:
+ * start, write what they are repairing, record a test, pass to QC, ask for parts, give up, or return it.
+ */
+function WorkCard({ job: j, onSaved }: { job: JobDetail; onSaved: () => void }) {
+  const { me } = useSession();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [ask, setAsk] = useState<"waiting_parts" | "unrepairable" | null>(null);
+  const [reason, setReason] = useState("");
+  const [note, setNote] = useState(j.workNote ?? "");
+  const [noteState, setNoteState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+
+  const working = j.status === "in_repair" || j.status === "waiting_parts";
+  const finished = j.status === "qc_passed" || j.status === "unrepairable";
+  const show = (j.can.work && (j.status === "todo" || working)) || (j.can.dispatch && finished);
+  if (!show) return null;
+
+  async function move(to: JobStatus, extra?: Record<string, string>) {
+    setError(null);
+    setBusy(true);
+    try {
+      await api(`/jobs/${j.id}/transition`, { method: "POST", body: { to, ...extra } });
+      setAsk(null);
+      setReason("");
+      onSaved();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function saveNote() {
+    if (note === (j.workNote ?? "")) return;
+    setNoteState("saving");
+    try {
+      await api(`/jobs/${j.id}/note`, { method: "PATCH", body: { workNote: note } });
+      setNoteState("saved");
+      onSaved();
+    } catch {
+      setNoteState("error");
+    }
+  }
+
+  const technician = me.role === "technician"; // technicians ask the stock keeper on the Record test page
+  return (
+    <Card className="mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <b className="text-base">Work on this job</b>
+        <StatusChip status={j.status} />
+      </div>
+      {error && (
+        <div className="mt-3">
+          <Alert>{error}</Alert>
+        </div>
+      )}
+
+      {j.status === "todo" && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-sm text-muted">Moves the job to In Repair on the board.</span>
+          <Button busy={busy} onClick={() => void move("in_repair")} className="lg:w-[240px]">
+            Start repair
+          </Button>
+        </div>
+      )}
+
+      {working && (
+        <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_auto]">
+          <div>
+            <label htmlFor="work-note" className="mb-1.5 block text-xs font-semibold text-muted">
+              Currently repairing
+            </label>
+            <Textarea
+              id="work-note"
+              value={note}
+              onChange={(e) => (setNote(e.target.value), setNoteState("idle"))}
+              onBlur={() => void saveNote()}
+              placeholder="Technician: write what you are repairing"
+            />
+            <div className="mt-1 h-4 text-[11px]">
+              {noteState === "saving" && <span className="text-muted">Saving…</span>}
+              {noteState === "saved" && <span className="text-success">Saved</span>}
+              {noteState === "error" && <span className="text-danger">Not saved. Only the assigned technician can write here.</span>}
+            </div>
+          </div>
+          <div className="flex flex-col gap-2 lg:w-[240px]">
+            <ButtonLink href={`/jobs/${j.id}/test`} variant="secondary" icon="wrench">
+              Record test
+            </ButtonLink>
+            {j.status === "in_repair" ? (
+              <>
+                <Button busy={busy} onClick={() => void move("qc_passed")}>
+                  Close Job (Pass to QC)
+                </Button>
+                {technician ? (
+                  <ButtonLink href={`/jobs/${j.id}/test#parts`} variant="secondary" icon="wrench">
+                    Request Parts
+                  </ButtonLink>
+                ) : (
+                  <Button variant="secondary" onClick={() => setAsk("waiting_parts")}>
+                    Request Parts
+                  </Button>
+                )}
+                <Button variant="danger" onClick={() => setAsk("unrepairable")}>
+                  Cannot repair
+                </Button>
+              </>
+            ) : (
+              <>
+                <ButtonLink href="/stock" variant="secondary">
+                  Check Stock Status
+                </ButtonLink>
+                <Button busy={busy} onClick={() => void move("in_repair")}>
+                  Parts arrived
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {ask && (
+        <div className="mt-4 max-w-[640px] rounded-lg bg-field p-4">
+          <label htmlFor="ask-reason" className="mb-1.5 block text-sm font-semibold text-ink">
+            {ask === "waiting_parts" ? "Which parts are you waiting for?" : "Why can it not be repaired? (required)"}
+          </label>
+          <Textarea id="ask-reason" value={reason} onChange={(e) => setReason(e.target.value)} autoFocus className="bg-white" />
+          <div className="mt-2 flex gap-2.5">
+            <Button busy={busy} onClick={() => void move(ask, ask === "unrepairable" ? { reason } : { note: reason })}>
+              Save
+            </Button>
+            <Button variant="secondary" onClick={() => (setAsk(null), setReason(""))}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {finished && (
+        <>
+          <div className="mt-4 rounded-lg bg-field p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <b className="flex items-center gap-2 text-sm text-ink">
+                <Icon name="truck" size={16} className="text-info" />
+                Ship to
+              </b>
+              {addressLines(j.customer).length > 0 && <CopyAddressButton name={j.customer.name} contact={j.customer.contactName} phone={j.customer.phone} address={j.customer} />}
+            </div>
+            {addressLines(j.customer).length ? (
+              <AddressBlock name={j.customer.name} contact={j.customer.contactName} phone={j.customer.phone} address={j.customer} />
+            ) : (
+              <p className="text-sm text-muted">
+                No shipping address for {j.customer.name}.{" "}
+                {me.role === "company_admin" && (
+                  <Link className="font-semibold text-info hover:underline" href={`/customers/${j.customer.id}/edit`}>
+                    Add one
+                  </Link>
+                )}
+              </p>
+            )}
+          </div>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-sm text-muted">{j.status === "qc_passed" ? "QC passed. Send the device back to the customer." : "Cannot be repaired. Send the device back to the customer."}</span>
+            <Button busy={busy} onClick={() => void move("dispatched")} className="lg:w-[240px]">
+              Return to customer
+            </Button>
+          </div>
+        </>
+      )}
+    </Card>
   );
 }

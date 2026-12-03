@@ -10,13 +10,14 @@ import { money, vatText, type BillingInvoice } from "@/lib/billing";
 import { NoAccess } from "@/components/app-shell";
 import { Alert, Button, ButtonLink, Card, ErrorState, Facts, Loading, PageHeader, Table } from "@/components/ui";
 import { InvoiceStatus } from "../../invoice-status";
-import type { CryptoWallet } from "@/lib/types";
+import type { BankAccount, CryptoWallet } from "@/lib/types";
 import { CryptoPay, usdtAmount } from "./crypto-pay";
+import { WirePay } from "./wire-pay";
 
 /**
  * One plan invoice. Open: prototype "Choose a payment method". Paid: prototype "Receipt".
- * Card: Stripe Checkout (Stripe's own page), confirmed by Stripe's webhook. BMERC takes no bank transfers and no PayPal
- * (dropped by the owner 2026-12-02). Crypto: by hand, the company sends coins
+ * Card: Stripe Checkout (Stripe's own page), confirmed by Stripe's webhook. No PayPal (dropped by the owner 2026-12-02).
+ * Wire transfer (added 2026-12-04) and crypto: by hand, the company wires money or sends coins
  * to a wallet the platform owner set and attaches the slip; the owner confirms it in Pending payments.
  */
 export function InvoicePage() {
@@ -57,7 +58,10 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
   const usdt = useApi<{ wallet: CryptoWallet | null }>(i.status === "open" && !i.reported ? "/billing/usdt-wallet" : null);
   const wallet = usdt.data?.wallet ?? null;
   const cryptoOn = !!wallet;
-  const [showCrypto, setShowCrypto] = useState(false);
+  const wire = useApi<{ bank: BankAccount | null }>(i.status === "open" && !i.reported ? "/billing/bank-account" : null);
+  const bank = wire.data?.bank ?? null;
+  const [show, setShow] = useState<"usdt" | "wire" | null>(null);
+  const showCrypto = show === "usdt";
 
   /** The plan price changed since this invoice was issued: checkout again for an invoice at today's price. */
   async function getUpdatedInvoice() {
@@ -137,7 +141,7 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
               </Button>
             </div>
           )}
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-4 md:grid-cols-3">
             <Card className={i.cardPayments ? "" : "opacity-70"}>
               <b className="text-base">Credit or debit card</b>
               <p className="mb-4 mt-2 leading-relaxed text-muted">Pay {money(i.totalCents, i.currency)} on Stripe&apos;s secure page. Your plan starts as soon as the payment goes through.</p>
@@ -148,12 +152,20 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
             <Card className={cryptoOn ? "" : "opacity-70"}>
               <b className="text-base">USDT (crypto)</b>
               <p className="mb-4 mt-2 leading-relaxed text-muted">Send {usdtAmount(i.totalCents)} USDT{wallet ? ` on ${wallet.network}` : ""}, then upload a screenshot. BMERC checks it and starts your plan.</p>
-              <Button className="w-full" variant={showCrypto ? "secondary" : "primary"} disabled={!cryptoOn || stale} onClick={() => setShowCrypto((v) => !v)}>
+              <Button className="w-full" variant={showCrypto ? "secondary" : "primary"} disabled={!cryptoOn || stale} onClick={() => setShow((v) => (v === "usdt" ? null : "usdt"))}>
                 {cryptoOn ? (showCrypto ? "Hide USDT details" : "Pay with USDT") : "Available soon"}
+              </Button>
+            </Card>
+            <Card className={bank ? "" : "opacity-70"}>
+              <b className="text-base">Wire transfer</b>
+              <p className="mb-4 mt-2 leading-relaxed text-muted">Wire {money(i.totalCents, i.currency)} from your bank, then upload the slip. You pay the transfer fees. BMERC checks it and starts your plan.</p>
+              <Button className="w-full" variant={show === "wire" ? "secondary" : "primary"} disabled={!bank || stale} onClick={() => setShow((v) => (v === "wire" ? null : "wire"))}>
+                {bank ? (show === "wire" ? "Hide bank details" : "Pay by wire transfer") : "Available soon"}
               </Button>
             </Card>
           </div>
           {showCrypto && wallet && !stale && <CryptoPay i={i} wallet={wallet} onDone={reload} />}
+          {show === "wire" && bank && !stale && <WirePay i={i} bank={bank} onDone={reload} />}
         </>
       )}
       <Card className="mt-4 max-w-[720px]">

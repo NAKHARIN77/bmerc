@@ -218,7 +218,14 @@ export class JobActionsController {
     await this.db.tenantTx(me, async (tx) => {
       const job = await this.lockJob(tx, me, id);
       if (!canWork(me, job) || (me.role === 'technician' && job.assigneeId !== me.id)) throw forbidden('You cannot change this job');
-      await tx.job.update({ where: { id: job.id }, data: { workNote: workNote || null } });
+      const before = await tx.job.findUnique({ where: { id: job.id }, select: { workNote: true } });
+      const text = workNote?.trim() || null;
+      if ((before?.workNote ?? null) === text) return;
+      await tx.job.update({ where: { id: job.id }, data: { workNote: text } });
+      // Each saved note also goes into the job history, so writing over it never loses what was done.
+      if (text) {
+        await tx.jobEvent.create({ data: { companyId: me.companyId!, jobId: job.id, fromStatus: job.status, toStatus: job.status, actorId: me.id, note: `Repair note: ${text}` } });
+      }
     });
     return { ok: true };
   }

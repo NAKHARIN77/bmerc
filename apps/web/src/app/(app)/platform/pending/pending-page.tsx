@@ -63,10 +63,10 @@ function Pending() {
     <>
       <PageHeader
         title="Pending payments"
-        subtitle="Plan invoices not paid yet. Card payments confirm themselves. USDT payments need you: open the slip, check the USDT arrived in the wallet, then press Money received"
+        subtitle="Plan invoices not paid yet. Card payments confirm themselves, so there is nothing to press. USDT and wire transfers need you: open the slip, check the money arrived in the wallet or bank account, then press Money received"
         actions={
-          <ButtonLink href="/platform/payments" variant="secondary">
-            All payments
+          <ButtonLink href="/platform/transactions" variant="secondary">
+            All transactions
           </ButtonLink>
         }
       />
@@ -132,10 +132,15 @@ function Pending() {
                       <div className="text-[11px] text-muted">{i.taxCents ? `incl. VAT ${usd(i.taxCents, i.currency)}` : "No VAT"}</div>
                     </div>
                     <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
-                      <Button className="h-9 !bg-success hover:!bg-[#0b6b4f]" title="Confirm the money arrived" onClick={() => (setConfirming(i.id), setRef(i.paymentRef ?? ""))}>
-                        <Icon name="check" size={16} strokeWidth={2.4} />
-                        Money received
-                      </Button>
+                      {/* Only USDT and wire transfers need the owner (decided 2026-12-04): card payments confirm themselves. */}
+                      {i.slipUploadedAt ? (
+                        <Button className="h-9 !bg-success hover:!bg-[#0b6b4f]" title="Confirm the money arrived" onClick={() => (setConfirming(i.id), setRef(i.paymentRef ?? ""))}>
+                          <Icon name="check" size={16} strokeWidth={2.4} />
+                          Money received
+                        </Button>
+                      ) : (
+                        <span className="max-w-[220px] text-right text-xs leading-snug text-muted">Nothing to do yet. A card payment confirms itself; a USDT or wire payment shows up here to check.</span>
+                      )}
                       {i.slipUploadedAt && (
                         <Button
                           className="h-9"

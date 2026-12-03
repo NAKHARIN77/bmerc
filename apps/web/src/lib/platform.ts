@@ -60,7 +60,11 @@ export interface PlatformPlan {
   maxUsers: number | null;
   features: string[];
   creditWeights: CreditWeights;
+  /** False = hidden: not on the landing page or at checkout; companies already on it keep it. */
+  isActive: boolean;
   companies: number;
+  /** Invoices issued for this plan; a plan with invoices cannot be deleted. */
+  invoices: number;
 }
 
 export interface PlatformInvoice {

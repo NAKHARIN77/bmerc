@@ -37,8 +37,15 @@ describe('jobScope', () => {
     expect(jobScope(user({ role: 'stock_keeper', teamId: null, siteIds: ['s2'] }))).toEqual({ siteId: { in: ['s2'] } });
   });
 
-  it('limits technicians to unassigned or teammate jobs at their site', () => {
+  it('limits technicians to their own or unassigned jobs at their site', () => {
     expect(jobScope(user({}))).toEqual({
+      siteId: { in: ['s1'] },
+      OR: [{ assigneeId: null }, { assigneeId: 'u1' }],
+    });
+  });
+
+  it('lets a head technician see unassigned or team jobs at their site', () => {
+    expect(jobScope(user({ role: 'head_technician' }))).toEqual({
       siteId: { in: ['s1'] },
       OR: [{ assigneeId: null }, { assignee: { teamId: 't1' } }],
     });

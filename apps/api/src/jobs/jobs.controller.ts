@@ -169,7 +169,7 @@ export class JobsController {
         assigneeId: true, siteId: true,
         unrepairableReason: true, qcPassedAt: true, dispatchedAt: true,
         device: { select: { id: true, kind: true, model: true, serialNo: true, hashrateTh: true, qrCode: true, minerModel: { select: MINER_MODEL_SELECT } } },
-        customer: { select: { id: true, name: true, contactName: true, email: true, phone: true } },
+        customer: { select: { id: true, name: true, contactName: true, email: true, phone: true, country: true, addressLine1: true, addressLine2: true, city: true, province: true, postalCode: true } },
         events: { select: { id: true, fromStatus: true, toStatus: true, actorId: true, note: true, createdAt: true }, orderBy: { id: 'asc' } },
         parts: { select: { id: true, qty: true, part: { select: { id: true, name: true, sku: true, unit: true } } }, orderBy: { id: 'asc' } },
         components: { select: { id: true, component: true, serialNo: true, replacementSerialNo: true, workDone: true, result: true } },
@@ -186,6 +186,10 @@ export class JobsController {
       (await this.db.raw.user.findMany({ where: { id: { in: actorIds }, companyId: me.companyId! }, select: { id: true, fullName: true } })).map((u) => [u.id, u.fullName]),
     );
     const { assigneeId, siteId, invoices, ...rest } = job;
+    // The shipping address is for the staff who send devices back, not the bench or the stock room.
+    if (me.role === 'technician' || me.role === 'stock_keeper') {
+      Object.assign(rest.customer, { addressLine1: null, addressLine2: null, city: null, province: null, postalCode: null });
+    }
     // Until QC: the work type (and credits) the job would be charged as now, from what is recorded on it.
     const open = job.status === 'todo' || job.status === 'in_repair' || job.status === 'waiting_parts';
     const workEvidence = open ? await this.db.tenantTx(me, (tx) => workTypeOf(tx, job.id)) : null;

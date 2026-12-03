@@ -6,15 +6,17 @@ import { useApi } from "@/lib/use-api";
 import { fmtDate } from "@/lib/format";
 import type { DeviceHistory } from "@/lib/types";
 import { StatusChip } from "@/components/chips";
-import { ButtonLink, CellLink, Chip, ErrorState, Kpi, KpiRow, Loading, PageHeader, Table } from "@/components/ui";
+import { ButtonLink, Card, CellLink, Chip, ErrorState, Kpi, KpiRow, Loading, PageHeader, Table } from "@/components/ui";
+import { PhotoGallery } from "@/components/job-photos";
 
 const RESULT = { repaired: "Repaired", replaced: "Replaced", unchanged: "Not changed" } as const;
 
 /** Every job on one device, newest first (prototype: Device history (QR)). */
-export function DevicePage() {
+export function DevicePage({ qr }: { qr?: string }) {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const d = useApi<DeviceHistory>(`/devices/${id}/history`);
+  // From a scanned label: one request finds the device by its QR code and returns its history.
+  const d = useApi<DeviceHistory>(qr ? `/devices/by-qr/${encodeURIComponent(qr)}/history` : `/devices/${id}/history`);
   const actions = (
     <>
       <ButtonLink href="/scan" variant="secondary">
@@ -92,6 +94,32 @@ export function DevicePage() {
           },
         ]}
       />
+      {v.jobs.some((j) => j.photos?.length) && (
+        <>
+          <h2 className="mb-3 mt-6 text-base font-bold">Repair photos</h2>
+          <div className="flex flex-col gap-4">
+            {v.jobs
+              .filter((j) => j.photos?.length)
+              .map((j) => (
+                <Card key={j.id}>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      <CellLink href={`/jobs/${j.id}`}>{j.number}</CellLink>
+                      <span className="text-sm text-muted">
+                        {" "}
+                        · {fmtDate(j.receivedAt)}
+                        {j.assignee ? ` · ${j.assignee.fullName}` : ""}
+                      </span>
+                    </span>
+                    <StatusChip status={j.status} />
+                  </div>
+                  {j.reportedFault && <p className="mb-3 text-sm text-ink">Fault: {j.reportedFault}</p>}
+                  <PhotoGallery photos={j.photos} />
+                </Card>
+              ))}
+          </div>
+        </>
+      )}
       {v.jobs.some((j) => j.parts.length) && (
         <>
           <h2 className="mb-3 mt-6 text-base font-bold">Parts used</h2>

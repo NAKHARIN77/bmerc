@@ -179,6 +179,78 @@ describe('Plan billing: checkout, report a transfer, owner confirms (e2e)', () =
     if (before) await db.cryptoWallet.update({ where: { id: before.id }, data: { isActive: true } }); // the owner's own wallet, if one was set
   });
 
+  it('wire transfer by hand: the owner sets the bank, the company attaches its slip, the owner checks it', async () => {
+    const before = (await http().get('/api/v1/platform/bank-account').set(as(OWNER)).expect(200)).body.bank;
+    const made: string[] = [];
+    const body = { accountName: 'Hidden Mines Co., Ltd.', bankName: 'Test Bank', accountNumber: '123-4-56789-0', swift: 'TESTTHBK', bankAddress: 'Chiang Mai', note: 'Sender pays all fees' };
+    try {
+      await http().put('/api/v1/platform/bank-account').set(as(RAYONG)).send(body).expect(403);
+      await http().put('/api/v1/platform/bank-account').set(as(OWNER)).send({ ...body, swift: 'XX' }).expect(400);
+      await http().put('/api/v1/platform/bank-account').set(as(OWNER)).send({ ...body, bankName: '' }).expect(400);
+      // Empty account number: wire transfer is not offered.
+      await http().put('/api/v1/platform/bank-account').set(as(OWNER)).send({ ...body, accountNumber: '', swift: '' }).expect(200);
+      expect((await http().get('/api/v1/billing/bank-account').set(as(RAYONG)).expect(200)).body.bank).toBeNull();
+      const bank = (await http().put('/api/v1/platform/bank-account').set(as(OWNER)).send(body).expect(200)).body.bank;
+      made.push(bank.id);
+      expect(bank).toMatchObject({ bankName: 'Test Bank', swift: 'TESTTHBK', isActive: true });
+      expect((await http().get('/api/v1/billing/bank-account').set(as(RAYONG)).expect(200)).body.bank).toMatchObject({ id: bank.id });
+
+      const inv = (await http().post('/api/v1/billing/checkout').set(as(RAYONG)).send({ planId: starter.id }).expect(201)).body;
+      const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
+      const slip = (extra: object) => http().post(`/api/v1/billing/invoices/${inv.id}/wire-slip`).set(as(RAYONG)).send({ bankAccountId: bank.id, fileName: 'wire.png', data: png.toString('base64'), ...extra });
+      expect((await slip({ data: Buffer.from('hello').toString('base64') }).expect(400)).body.code).toBe('SLIP_TYPE');
+      await http().post(`/api/v1/billing/invoices/${inv.id}/wire-slip`).set(as(ADMIN)).send({ bankAccountId: bank.id, fileName: 'x.png', data: png.toString('base64') }).expect(404);
+      await slip({ reference: "INV TEST 42" }).expect(201);
+      expect((await http().get(`/api/v1/billing/invoices/${inv.id}`).set(as(RAYONG)).expect(200)).body).toMatchObject({ status: 'open', reported: true, paymentRef: "Wire transfer (Test Bank) · Ref INV TEST 42" });
+      const pending = (await http().get('/api/v1/platform/invoices?status=open').set(as(OWNER)).expect(200)).body.items;
+      expect(pending.find((p: { id: string }) => p.id === inv.id).slipUploadedAt).toBeTruthy();
+      await http().post(`/api/v1/platform/invoices/${inv.id}/reject`).set(as(OWNER)).send({}).expect(201);
+      await db.invoice.update({ where: { id: inv.id }, data: { status: 'void' } });
+      await db.invoiceSlip.deleteMany({ where: { invoiceId: inv.id } });
+    } finally {
+      await db.bankAccount.deleteMany({ where: { id: { in: made } } });
+      if (before) await db.bankAccount.update({ where: { id: before.id }, data: { isActive: true } });
+    }
+  });
+
+  it('payment channels: several wallets and accounts kept, one of each kind on at a time; slips listed for the owner', async () => {
+    const [w0, b0] = await Promise.all([db.cryptoWallet.findMany({ select: { id: true, isActive: true } }), db.bankAccount.findMany({ select: { id: true, isActive: true } })]);
+    const made: string[] = [];
+    const ch = (method: 'post' | 'patch' | 'delete', path: string, who = OWNER) => http()[method](`/api/v1/platform/payment-channels${path}`).set(as(who));
+    try {
+      await ch('post', '/usdt', RAYONG).send({ network: 'TRC20 (Tron)', address: 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE' }).expect(403);
+      await ch('post', '/usdt').send({ network: 'Dogechain', address: 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE' }).expect(400);
+      const a = (await ch('post', '/usdt').send({ network: 'TRC20 (Tron)', address: 'TAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }).expect(201)).body;
+      const b = (await ch('post', '/usdt').send({ network: 'BEP20 (BNB Smart Chain)', address: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }).expect(201)).body;
+      made.push(a.id, b.id);
+      // The newest one is on and the earlier one went off; checkout shows the one that is on.
+      expect((await http().get('/api/v1/billing/usdt-wallet').set(as(RAYONG)).expect(200)).body.wallet.id).toBe(b.id);
+      await ch('post', `/usdt/${a.id}/active`).send({ active: true }).expect(200);
+      expect((await http().get('/api/v1/billing/usdt-wallet').set(as(RAYONG)).expect(200)).body.wallet.id).toBe(a.id);
+      expect((await ch('delete', `/usdt/${a.id}`).expect(409)).body.code).toBe('CHANNEL_ON');
+      await ch('patch', `/usdt/${b.id}`).send({ network: 'BEP20 (BNB Smart Chain)', address: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', note: 'BEP20 only' }).expect(200);
+      await ch('post', `/usdt/${a.id}/active`).send({ active: false }).expect(200);
+      expect((await http().get('/api/v1/billing/usdt-wallet').set(as(RAYONG)).expect(200)).body.wallet).toBeNull();
+      await ch('delete', `/usdt/${a.id}`).expect(204);
+
+      const bank = (await ch('post', '/wire').send({ accountName: 'Hidden Mines Co., Ltd.', bankName: 'Channel Bank', accountNumber: '111-2-33333-4', swift: 'CHANTHBK' }).expect(201)).body;
+      made.push(bank.id);
+      const list = (await http().get('/api/v1/platform/payment-channels').set(as(OWNER)).expect(200)).body;
+      expect(list.wallets.find((x: { id: string }) => x.id === b.id)).toMatchObject({ note: 'BEP20 only', isActive: false });
+      expect(list.banks.find((x: { id: string }) => x.id === bank.id)).toMatchObject({ isActive: true });
+      expect(list.card).toHaveProperty('on');
+      expect(JSON.stringify(list)).not.toMatch(/sk_(test|live)/); // the Stripe key never leaves the server
+
+      await http().get('/api/v1/platform/payment-slips').set(as(RAYONG)).expect(403);
+      expect((await http().get('/api/v1/platform/payment-slips?limit=5').set(as(OWNER)).expect(200)).body).toHaveProperty('items');
+    } finally {
+      await db.cryptoWallet.deleteMany({ where: { id: { in: made } } });
+      await db.bankAccount.deleteMany({ where: { id: { in: made } } });
+      for (const r of w0) await db.cryptoWallet.update({ where: { id: r.id }, data: { isActive: r.isActive } });
+      for (const r of b0) await db.bankAccount.update({ where: { id: r.id }, data: { isActive: r.isActive } });
+    }
+  });
+
   it('moves the company to the paid plan', async () => {
     const sub = (await http().get('/api/v1/billing/subscription').set(as(RAYONG)).expect(200)).body;
     const pro = sub.plans.find((p: { code: string }) => p.code === 'pro');

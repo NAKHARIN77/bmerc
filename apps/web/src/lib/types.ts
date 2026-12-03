@@ -107,7 +107,8 @@ export interface JobDetail extends Omit<JobRow, "tests" | "qrPrintLogs"> {
   qcPassedAt: string | null;
   dispatchedAt: string | null;
   device: JobRow["device"] & { hashrateTh: string | number | null; qrCode: string | null; minerModel: MinerModel | null };
-  customer: { id: string; name: string; contactName: string | null; email: string | null; phone: string | null };
+  /** The address lines are null for technicians and stock keepers. */
+  customer: { id: string; name: string; contactName: string | null; email: string | null; phone: string | null } & ShippingAddress;
   events: Array<{ id: string; fromStatus: JobStatus | null; toStatus: JobStatus; actorId: string | null; by: string | null; note: string | null; createdAt: string }>;
   can: { assign: boolean; work: boolean; dispatch: boolean; parts: boolean; requestParts: boolean; bill: boolean };
   invoice: { id: string; number: string; status: "unpaid" | "partial" | "paid" | "void"; currency: string; totalCents: number; paidCents: number } | null;
@@ -143,7 +144,7 @@ export interface CustomerRow {
   openJobs: number;
 }
 
-export interface CustomerDetail {
+export interface CustomerDetail extends ShippingAddress {
   id: string;
   name: string;
   contactName: string | null;
@@ -152,6 +153,16 @@ export interface CustomerDetail {
   country: string | null;
   createdAt: string;
   devices: Array<{ id: string; kind: DeviceKind; model: string; serialNo: string; qrCode: string | null }>;
+}
+
+/** Where repaired devices go back to. Every line is optional. */
+export interface ShippingAddress {
+  addressLine1: string | null;
+  addressLine2: string | null;
+  city: string | null;
+  province: string | null;
+  postalCode: string | null;
+  country: string | null;
 }
 
 export interface PartRow {
@@ -244,7 +255,23 @@ export interface DeviceHistory extends Omit<DeviceMatch, "matchedBoard" | "jobs"
     assignee: { fullName: string } | null;
     components: Array<{ id: string; component: string; serialNo: string | null; replacementSerialNo: string | null; workDone: string | null; result: ComponentResult }>;
     parts: Array<{ id: string; qty: number; part: { name: string; sku: string } }>;
+    /** Empty for stock keepers. */
+    photos: JobPhoto[];
   }>;
+}
+
+export type PhotoKind = "damage" | "in_progress" | "repaired";
+/** A repair photo (GET /jobs/:id/photos, device history). `url` is the API address of the picture. */
+export interface JobPhoto {
+  id: string;
+  kind: PhotoKind;
+  component: string | null;
+  caption: string | null;
+  sizeBytes: number;
+  createdAt: string;
+  url: string;
+  by: string | null;
+  canDelete: boolean;
 }
 
 /** A customer who sent devices to one site, with what they sent there (GET /sites/:id/customers). */
@@ -383,6 +410,18 @@ export interface BoardDesignSummary {
 }
 
 /** A wallet companies can pay plan invoices into by hand (set by the platform owner). */
+/** The bank account companies may wire plan payments to (set by the platform owner). */
+export interface BankAccount {
+  id: string;
+  accountName: string;
+  bankName: string;
+  accountNumber: string;
+  swift: string;
+  bankAddress: string | null;
+  note: string | null;
+  isActive: boolean;
+}
+
 export interface CryptoWallet {
   id: string;
   coin: string;
