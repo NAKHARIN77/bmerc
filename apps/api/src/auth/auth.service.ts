@@ -145,6 +145,23 @@ export class AuthService {
     await this.audit.log({ companyId: user.companyId, actorUserId: user.id, action: 'auth.password_reset_requested', ip });
   }
 
+  /**
+   * The platform owner sends a staff member a password reset link (support, 2026-12-04). The owner never sees or
+   * sets the password; the link goes to the user's own email. Returns whether the email went out.
+   */
+  async sendPasswordReset(userId: string): Promise<boolean> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    const token = await this.createToken(user.id, 'password_reset', RESET_TTL_MS);
+    return this.mail.send({
+      to: user.email,
+      subject: 'Reset your BMERC password',
+      text:
+        `Hi ${user.fullName},\n\nBMERC support sent you this link to choose a new password, as you asked. ` +
+        `Open it within 1 hour:\n\n${webLink('/reset-password', token)}\n\n` +
+        `If you did not ask for this, ignore this email; your password stays the same.`,
+    });
+  }
+
   async resetPassword(token: string, password: string, ip?: string) {
     const row = await this.consumeToken(token, 'password_reset');
     await this.setPassword(row.userId, password);

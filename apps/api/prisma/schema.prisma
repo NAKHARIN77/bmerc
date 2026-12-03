@@ -156,6 +156,24 @@ model CryptoWallet {
   @@map("crypto_wallets")
 }
 
+// Wire transfer by hand (owner's decision 2026-12-04): the bank account companies may wire plan payments to. The
+// company uploads its transfer slip (an invoice_slips row with coin "WIRE"); the owner confirms in Pending payments.
+// The sender pays all transfer fees. Read through the API only (no row-level security), like crypto_wallets.
+model BankAccount {
+  id            String   @id @default(uuid()) @db.Uuid
+  accountName   String   @map("account_name")
+  bankName      String   @map("bank_name")
+  accountNumber String   @map("account_number") // account number or IBAN
+  swift         String // SWIFT / BIC
+  bankAddress   String?  @map("bank_address")
+  note          String? // shown to the payer
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@map("bank_accounts")
+}
+
 // A transfer slip a company uploaded for a plan invoice. Kept after a rejection, so the history stays.
 // Wallet details are copied, so a later change to the wallet list does not change what was paid into.
 model InvoiceSlip {
@@ -311,6 +329,12 @@ model Customer {
   email       String?
   phone       String?
   country     String?
+  // Shipping address, for sending repaired devices back (owner's request 2026-12-04). All optional.
+  addressLine1 String? @map("address_line1")
+  addressLine2 String? @map("address_line2")
+  city         String?
+  province     String?
+  postalCode   String? @map("postal_code")
   createdAt   DateTime @default(now()) @map("created_at")
 
   company Company  @relation(fields: [companyId], references: [id])
@@ -451,6 +475,7 @@ model Job {
 
   partRequests PartRequest[]
   chipMaps     JobChipMap[]
+  photos       JobPhoto[]
 
   @@unique([companyId, number])
   @@index([companyId, status])
@@ -828,4 +853,59 @@ model JobChipMap {
   @@index([jobId])
   @@index([companyId, boardSerialNo])
   @@map("job_chip_maps")
+}
+
+// Photos a technician takes or attaches while repairing (owner's decision 2026-12-04): where it is broken, what is
+// being worked on, what was repaired. The file itself is in object storage (Supabase Storage on the live site, a
+// local folder in development); this row says which job it belongs to and what it shows.
+model JobPhoto {
+  id           String   @id @default(uuid()) @db.Uuid
+  companyId    String   @map("company_id") @db.Uuid
+  jobId        String   @map("job_id") @db.Uuid
+  kind         String // damage | in_progress | repaired
+  component    String? // e.g. "Hashboard 2"
+  caption      String?
+  storageKey   String   @map("storage_key")
+  contentType  String   @map("content_type")
+  sizeBytes    Int      @map("size_bytes")
+  uploadedById String   @map("uploaded_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId])
+  @@map("job_photos")
+}
+
+// In-app support (owner's request 2026-12-04): each company user has one conversation with the BMERC team; the
+// platform owner answers in Support inbox. No email. Read through the API with explicit company and user checks
+// (no row-level security, like invoices), because the platform owner writes replies into every company's threads.
+model SupportThread {
+  id            String    @id @default(uuid()) @db.Uuid
+  companyId     String    @map("company_id") @db.Uuid
+  userId        String    @unique @map("user_id") @db.Uuid
+  status        String    @default("open") // open | solved
+  lastMessageAt DateTime  @default(now()) @map("last_message_at")
+  userReadAt    DateTime? @map("user_read_at")
+  supportReadAt DateTime? @map("support_read_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  messages SupportMessage[]
+
+  @@index([status, lastMessageAt])
+  @@map("support_threads")
+}
+
+model SupportMessage {
+  id          String   @id @default(uuid()) @db.Uuid
+  threadId    String   @map("thread_id") @db.Uuid
+  authorId    String   @map("author_id") @db.Uuid
+  fromSupport Boolean  @map("from_support")
+  body        String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  thread SupportThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+  @@map("support_messages")
 }

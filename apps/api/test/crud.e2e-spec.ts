@@ -86,11 +86,14 @@ describe('Company, customers, sites, teams, parts (e2e)', () => {
       const c = await post('admin@siamhash.demo', '/customers', { name: `Cust ${tag}`, email: `c-${tag}@x.demo`, country: 'Vietnam' }).expect(201);
       id = c.body.id;
       made.customers.push(id);
-      await patch('admin@siamhash.demo', `/customers/${id}`, { phone: '+84 1' }).expect(200);
+      await patch('admin@siamhash.demo', `/customers/${id}`, { phone: '+84 1', addressLine1: '12 Le Loi', city: 'District 1', province: 'Ho Chi Minh City', postalCode: '700000' }).expect(200);
       const d = await get('head@siamhash.demo', `/customers/${id}`).expect(200);
-      expect(d.body).toMatchObject({ name: `Cust ${tag}`, phone: '+84 1', country: 'Vietnam', devices: [] });
+      expect(d.body).toMatchObject({ name: `Cust ${tag}`, phone: '+84 1', country: 'Vietnam', devices: [], addressLine1: '12 Le Loi', addressLine2: null, city: 'District 1', province: 'Ho Chi Minh City', postalCode: '700000' });
       const logs = (await get('admin@siamhash.demo', '/audit-logs?action=view.customer&limit=1').expect(200)).body.items;
       expect(logs[0]).toMatchObject({ entityId: id, actor: { email: 'head@siamhash.demo' } });
+      // An empty value clears a line.
+      await patch('admin@siamhash.demo', `/customers/${id}`, { postalCode: null }).expect(200);
+      expect((await get('admin@siamhash.demo', `/customers/${id}`).expect(200)).body.postalCode).toBeNull();
     });
 
     it('list has counts, email and phone for admins, but not the contact person', async () => {

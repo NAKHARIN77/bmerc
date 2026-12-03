@@ -199,6 +199,12 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     const r = await receive(ADMIN, `T-${tag}-1`).expect(201);
     jobs.push(r.body.id);
     expect((await get(ADMIN, `/jobs/${r.body.id}`).expect(200)).body.device.qrCode).toBe(code);
+    // A scanned label opens the history in one request; another company's staff get 404.
+    const h = (await get(TECH, `/devices/by-qr/${code!.toLowerCase()}/history`).expect(200)).body;
+    expect(h.qrCode).toBe(code);
+    expect(h.jobs.length).toBeGreaterThanOrEqual(2);
+    await get(OTHER, `/devices/by-qr/${code}/history`).expect(404);
+    await get(TECH, '/devices/by-qr/NOT-A-CODE/history').expect(400);
   });
 
   it('the same device again within 7 days counts as one job; cannot-repair jobs are free', async () => {
@@ -330,5 +336,42 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     expect(await at(bangkok)).toBe(bkk - 1);
     await post(MANAGER, '/stock/transfers', { fromSiteId: bangkok, toSiteId: chonburi, partId: part, qty: 1 }).expect(403); // not the manager's site
     expect((await post(ADMIN, '/stock/transfers', { fromSiteId: bangkok, toSiteId: chonburi, partId: part, qty: 10_000 }).expect(409)).body.code).toBe('STOCK_INSUFFICIENT');
+  });
+  it('repair photos: whoever works on the job add them, photo roles see them in device history, others cannot', async () => {
+    const r = (await receive(ADMIN, `PHOTO-${tag}`).expect(201)).body;
+    jobs.push(r.id);
+    // A tiny JPEG: the API checks the first bytes, not the name.
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(60, 1)]);
+    const body = { kind: 'damage', component: 'Hashboard 2', caption: 'Burnt chip', data: jpeg.toString('base64') };
+
+    await get(STOCK, `/jobs/${r.id}/photos`).expect(403);
+    await post(STOCK, `/jobs/${r.id}/photos`, body).expect(403);
+    expect((await post(ADMIN, `/jobs/${r.id}/photos`, { ...body, data: Buffer.from('hello').toString('base64') }).expect(400)).body.code).toBe('PHOTO_TYPE');
+    await post(TECH, `/jobs/${r.id}/photos`, body).expect(403); // not the technician's job
+
+    const photo = (await post(ADMIN, `/jobs/${r.id}/photos`, body).expect(201)).body;
+    expect(photo).toMatchObject({ kind: 'damage', component: 'Hashboard 2', caption: 'Burnt chip', canDelete: true });
+    const list = (await get(ADMIN, `/jobs/${r.id}/photos`).expect(200)).body;
+    expect(list.photos).toHaveLength(1);
+    expect(list.canAdd).toBe(true);
+
+    const file = await get(ADMIN, `/job-photos/${photo.id}/file`).buffer(true).expect(200);
+    expect(file.headers['content-type']).toBe('image/jpeg');
+    expect(Buffer.compare(file.body as Buffer, jpeg)).toBe(0);
+    await get(STOCK, `/job-photos/${photo.id}/file`).expect(403);
+    await get(OTHER, `/job-photos/${photo.id}/file`).expect(404);
+
+    const deviceId = (await get(ADMIN, `/jobs/${r.id}`).expect(200)).body.device.id;
+    const seen = (who: string) => get(who, `/devices/${deviceId}/history`).expect(200).then((x) => x.body.jobs[0].photos as unknown[]);
+    expect(await seen(TECH)).toHaveLength(1); // other technicians see earlier repairs' photos
+    expect(await seen(STOCK)).toHaveLength(0);
+
+    const events = (await get(ADMIN, `/jobs/${r.id}`).expect(200)).body.events.map((e: { note: string | null }) => e.note);
+    expect(events).toContain('Photo added: Damage · Hashboard 2 (Burnt chip)');
+
+    await del(TECH, `/jobs/${r.id}/photos/${photo.id}`).expect(403);
+    await del(ADMIN, `/jobs/${r.id}/photos/${photo.id}`).expect(204);
+    expect((await get(ADMIN, `/jobs/${r.id}/photos`).expect(200)).body.photos).toHaveLength(0);
+    await get(ADMIN, `/job-photos/${photo.id}/file`).expect(404);
   });
 });

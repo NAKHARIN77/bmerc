@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { PaymentsPage } from "./payments-page";
+import { PaymentChannelsPage } from "./channels-page";
 
 export const metadata: Metadata = { title: "Payments" };
 
@@ -7,5 +7,5 @@ export const metadata: Metadata = { title: "Payments" };
 export const instant = false;
 
 export default function Page() {
-  return <PaymentsPage />;
+  return <PaymentChannelsPage />;
 }

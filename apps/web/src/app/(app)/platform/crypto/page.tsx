@@ -1,11 +1,6 @@
-import type { Metadata } from "next";
-import { CryptoWalletsPage } from "./crypto-page";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "USDT wallet" };
-
-// Content waits for the signed-in user (loaded in the browser), so it cannot be instant. See (app)/layout.tsx.
-export const instant = false;
-
+// Moved into Payments (payment channels), 2026-12-04.
 export default function Page() {
-  return <CryptoWalletsPage />;
+  redirect("/platform/payments");
 }

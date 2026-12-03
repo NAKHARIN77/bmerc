@@ -1,4 +1,6 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { Controller, Get, Param, Query, Req } from '@nestjs/common';
+import type { Request } from 'express';
+import { AuditService } from '../audit/audit.service.js';
 import { z } from 'zod';
 import { DbService } from '../db/db.service.js';
 import { notFound, parse } from '../common/http.js';
@@ -6,6 +8,7 @@ import { uuid } from '../common/paging.js';
 import { CurrentUser, Roles } from '../auth/decorators.js';
 import { COMPANY_ROLES, type AuthUser } from '../auth/auth-user.js';
 import { LogView } from '../audit/log-view.js';
+import { PHOTO_ROLES, shapePhotos } from '../photos/photos.controller.js';
 
 const SearchQuery = z.object({ serial: z.string().trim().min(2).max(120) });
 const QrCode = z.string().trim().toUpperCase().regex(/^BMERC-[A-Z0-9]{4,16}$/, 'Not a BMERC QR code');
@@ -16,7 +19,10 @@ const QrCode = z.string().trim().toUpperCase().regex(/^BMERC-[A-Z0-9]{4,16}$/, '
  */
 @Controller('devices')
 export class DevicesController {
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly audit: AuditService,
+  ) {}
 
   /** QR label scanned or typed: returns the device id to open its history. */
   @Roles(...COMPANY_ROLES)
@@ -53,12 +59,31 @@ export class DevicesController {
     return [...out.values()];
   }
 
+  /**
+   * Scanned label straight to its history in one request (the scan page and the label's link use this, so a phone
+   * waits for one round trip instead of two). Logged as a device view, like :id/history.
+   */
+  @Roles(...COMPANY_ROLES)
+  @Get('by-qr/:code/history')
+  async historyByQr(@CurrentUser() me: AuthUser, @Param('code') code: string, @Req() req: Request) {
+    const d = await this.load(me, { qrCode: parse(QrCode, code) });
+    if (!d) throw notFound('Device with this QR code');
+    await this.audit.log({ companyId: me.companyId, actorUserId: me.id, action: 'view.device', entityType: 'device', entityId: d.id, after: { qr: true }, ip: req.ip });
+    return d;
+  }
+
   @Roles(...COMPANY_ROLES)
   @LogView('device')
   @Get(':id/history')
   async history(@CurrentUser() me: AuthUser, @Param('id') id: string) {
-    const d = await this.db.tenant(me).device.findUnique({
-      where: { id: parse(uuid, id) },
+    const d = await this.load(me, { id: parse(uuid, id) });
+    if (!d) throw notFound('Device');
+    return d;
+  }
+
+  private async load(me: AuthUser, where: { id: string } | { qrCode: string }) {
+    const d = await this.db.tenant(me).device.findFirst({
+      where,
       select: {
         ...deviceSelect,
         hashrateTh: true,
@@ -72,12 +97,17 @@ export class DevicesController {
             assignee: { select: { fullName: true } },
             components: { select: { id: true, component: true, serialNo: true, replacementSerialNo: true, workDone: true, result: true } },
             parts: { select: { id: true, qty: true, part: { select: { name: true, sku: true } } } },
+            photos: { orderBy: { createdAt: 'asc' }, select: { id: true, kind: true, component: true, caption: true, sizeBytes: true, uploadedById: true, createdAt: true } },
           },
         },
       },
     });
-    if (!d) throw notFound('Device');
-    return d;
+    if (!d) return null;
+    // Photos of every repair on this device, so the next technician sees what was done; not for stock keepers.
+    const seePhotos = (PHOTO_ROLES as readonly string[]).includes(me.role ?? '');
+    const db = this.db.tenant(me);
+    const jobs = await Promise.all(d.jobs.map(async ({ photos, ...j }) => ({ ...j, photos: seePhotos ? await shapePhotos(db, me, photos, null) : [] })));
+    return { ...d, jobs };
   }
 }
 

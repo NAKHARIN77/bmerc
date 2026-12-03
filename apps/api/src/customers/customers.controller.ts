@@ -17,11 +17,19 @@ const CustomerBody = z.object({
   email: z.email().nullable().optional(),
   phone: text(50),
   country: text(100),
+  addressLine1: text(200),
+  addressLine2: text(200),
+  city: text(100),
+  province: text(100),
+  postalCode: text(20),
 });
 const CustomerPatch = CustomerBody.partial().refine((b) => Object.keys(b).length > 0, 'Nothing to update');
 const CustomerQuery = PageQuery.extend({ q: z.string().trim().max(100).optional(), country: z.string().max(100).optional() });
 
-const detail = { id: true, name: true, contactName: true, email: true, phone: true, country: true, createdAt: true } as const;
+const detail = {
+  id: true, name: true, contactName: true, email: true, phone: true, country: true,
+  addressLine1: true, addressLine2: true, city: true, province: true, postalCode: true, createdAt: true,
+} as const;
 
 // Customers ship devices to the repair center; they never log in. They belong to the whole company (not one site),
 // so everyone who receives jobs can pick from the full list.

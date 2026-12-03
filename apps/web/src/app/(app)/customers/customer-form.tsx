@@ -10,7 +10,7 @@ import type { CustomerDetail } from "@/lib/types";
 import { NoAccess } from "@/components/app-shell";
 import { ButtonLink, ErrorState, Field, FormCard, Input, Loading, PageHeader, Select } from "@/components/ui";
 
-const TEXT = ["contactName", "email", "phone", "country"] as const;
+const TEXT = ["contactName", "email", "phone", "country", "addressLine1", "addressLine2", "city", "province", "postalCode"] as const;
 
 /** /customers/new and /customers/[id]/edit. */
 export function CustomerFormPage({ mode }: { mode: "new" | "edit" }) {
@@ -92,6 +92,27 @@ function CustomerForm({ customer }: { customer: CustomerDetail | null }) {
         <Field label="Phone" error={fields.phone}>
           {(id) => <Input id={id} name="phone" type="tel" defaultValue={customer?.phone ?? ""} />}
         </Field>
+        <div className="mb-2 mt-2 border-t border-soft pt-4">
+          <b className="text-sm text-ink">Shipping address</b>
+          <p className="mt-0.5 text-xs text-muted">Where repaired devices are sent back. Fill in what you have.</p>
+        </div>
+        <Field label="Address" error={fields.addressLine1}>
+          {(id) => <Input id={id} name="addressLine1" defaultValue={customer?.addressLine1 ?? ""} placeholder="House no., building, street" autoComplete="address-line1" />}
+        </Field>
+        <Field label="Address line 2 (optional)" error={fields.addressLine2}>
+          {(id) => <Input id={id} name="addressLine2" defaultValue={customer?.addressLine2 ?? ""} placeholder="Sub-district, floor, unit" autoComplete="address-line2" />}
+        </Field>
+        <div className="grid gap-x-4 sm:grid-cols-3">
+          <Field label="City / District" error={fields.city}>
+            {(id) => <Input id={id} name="city" defaultValue={customer?.city ?? ""} autoComplete="address-level2" />}
+          </Field>
+          <Field label="State / Province" error={fields.province}>
+            {(id) => <Input id={id} name="province" defaultValue={customer?.province ?? ""} autoComplete="address-level1" />}
+          </Field>
+          <Field label="Postal code" error={fields.postalCode}>
+            {(id) => <Input id={id} name="postalCode" defaultValue={customer?.postalCode ?? ""} autoComplete="postal-code" />}
+          </Field>
+        </div>
         <Field label="Country" error={fields.country}>
           {(id) => (
             <Select id={id} name="country" defaultValue={current}>

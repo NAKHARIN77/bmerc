@@ -106,8 +106,11 @@ export default function PrivacyPage() {
         Thailand&apos;s Personal Data Protection Committee (PDPC).
       </p>
 
-      <h2>9. Cookies</h2>
-      <p>We use only the cookies needed to keep you signed in securely. We do not use advertising or tracking cookies.</p>
+      <h2 id="cookies">9. Cookies</h2>
+      <p>
+        We use the cookies needed to keep you signed in securely and the site working. We do not use advertising cookies. Optional cookies that show how the site is used are only turned on if
+        you allow them in the cookie notice, and your choice is kept in your browser. You can change it at any time with &quot;Cookie settings&quot; at the bottom of the home page.
+      </p>
 
       <h2>10. Changes to this policy</h2>
       <p>If we change this policy in a way that matters, we will tell company admins by email or in the app before the change takes effect. The version and date are shown at the top.</p>

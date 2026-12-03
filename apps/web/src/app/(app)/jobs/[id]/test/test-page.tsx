@@ -1,5 +1,6 @@
 "use client";
 
+import { JobPhotosCard } from "@/components/job-photos";
 import { MinerSpec, boardSlots } from "@/components/miner-spec";
 import { RequestList } from "@/components/part-requests";
 import { useParams, useRouter } from "next/navigation";
@@ -152,6 +153,7 @@ function TestForm({ job: j, reload }: { job: JobDetail; reload: () => void }) {
         <Boards job={j} editable={j.can.work && j.status !== "todo"} reload={reload} />
         <Parts job={j} reload={reload} />
       </div>
+      <JobPhotosCard jobId={j.id} />
     </>
   );
 }

@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, useSyncExternalStore } from "react";
 import type { Role } from "@bmerc/shared";
 import { Avatar, RoleBadge, roleDoes, roleKey, roleLabel, roleStyle, workplace } from "./role";
 import { SessionProvider, useSession, WELCOME_HIDDEN_PREFIX } from "@/lib/session";
 import { Icon, type IconName } from "./icons";
+import { SupportChat } from "./support-chat";
 import { Button, ButtonLink, Card } from "./ui";
 import { useApi } from "@/lib/use-api";
 import type { Me, PartRequestNews, Usage } from "@/lib/types";
@@ -21,11 +22,12 @@ interface NavItem {
   /** Other pages that belong under this item (highlights it there). */
   also?: string[];
   /** Show the number of part requests waiting. */
-  badge?: "partRequests" | "partNews";
+  badge?: "partRequests" | "partNews" | "support";
 }
 
 // The company menu runs in the order the work happens: daily repair work first (dashboard, receive a device
 // from a customer, hand jobs to technicians), then stock and parts, then company setup that is touched rarely.
+const noSubscribe = () => () => {};
 const ADMIN: Role[] = ["company_admin", "site_manager"];
 const BENCH: Role[] = ["head_technician", "technician"];
 const NAV: Array<{ group: string; items: NavItem[] }> = [
@@ -71,7 +73,8 @@ const OWNER_NAV: Array<{ group: string; items: NavItem[] }> = [
   {
     group: "Daily work",
     items: [
-      { label: "Dashboard", href: "/dashboard", icon: "grid", roles: "all", also: ["/platform/companies"] },
+      { label: "Dashboard", href: "/dashboard", icon: "grid", roles: "all" },
+      { label: "Support inbox", href: "/platform/support", icon: "headset", roles: "all", badge: "support" },
       { label: "Pending payments", href: "/platform/pending", icon: "dollar", roles: "all" },
       { label: "Platform health", href: "/platform/health", icon: "heart", roles: "all" },
     ],
@@ -79,6 +82,7 @@ const OWNER_NAV: Array<{ group: string; items: NavItem[] }> = [
   {
     group: "Companies",
     items: [
+      { label: "Companies", href: "/platform/companies", icon: "building", roles: "all" },
       { label: "Sites", href: "/platform/sites", icon: "pin", roles: "all" },
       { label: "Quotas", href: "/platform/quotas", icon: "shield", roles: "all" },
     ],
@@ -86,6 +90,8 @@ const OWNER_NAV: Array<{ group: string; items: NavItem[] }> = [
   {
     group: "Money",
     items: [
+      { label: "Transactions", href: "/platform/transactions", icon: "list", roles: "all" },
+      // Payment channels: card, USDT wallets and bank accounts for wire transfers.
       { label: "Payments", href: "/platform/payments", icon: "dollar", roles: "all" },
       { label: "Revenue", href: "/platform/revenue", icon: "dollar", roles: "all" },
       { label: "Reports", href: "/platform/reports", icon: "chart", roles: "all" },
@@ -95,7 +101,6 @@ const OWNER_NAV: Array<{ group: string; items: NavItem[] }> = [
     group: "Setup",
     items: [
       { label: "Plans", href: "/platform/plans", icon: "doc", roles: "all" },
-      { label: "USDT wallet", href: "/platform/crypto", icon: "lock", roles: "all" },
       { label: "Miner models", href: "/platform/models", icon: "box", roles: "all" },
       { label: "Audit log", href: "/platform/audit", icon: "list", roles: "all" },
     ],
@@ -117,17 +122,27 @@ export function AppShell({ children }: { children: ReactNode }) {
 function Shell({ children }: { children: ReactNode }) {
   const { me, logout } = useSession();
   const pathname = usePathname();
+  // The query string, read in the browser (re-read on every render, which follows each navigation).
+  const search = useSyncExternalStore(noSubscribe, () => window.location.search, () => "");
   const [flipped, setFlipped] = useState(false);
   const decider = !!me.role && ["stock_keeper", "company_admin", "site_manager", "head_technician"].includes(me.role);
   const pendingRequests = useApi<{ count: number }>(decider && me.company?.status === "active" ? "/part-requests/pending-count" : null);
   // Answers to the user's own part requests (usually a technician's) not seen yet: badge on My jobs + notice.
   const news = useApi<PartRequestNews[]>(!me.isPlatformAdmin && me.company?.status === "active" ? "/part-requests/news" : null);
-  const badgeCount = (b: NavItem["badge"]) => (b === "partRequests" ? pendingRequests.data?.count : b === "partNews" ? news.data?.length : 0) ?? 0;
+  // Conversations with a message the platform owner has not read (Support inbox).
+  const supportUnread = useApi<{ count: number }>(me.isPlatformAdmin ? "/platform/support/unread" : null);
+  const badgeCount = (b: NavItem["badge"]) =>
+    (b === "partRequests" ? pendingRequests.data?.count : b === "partNews" ? news.data?.length : b === "support" ? supportUnread.data?.count : 0) ?? 0;
 
   // A suspended company sees only this page, plus its subscription, invoices and billing details to pay.
   const billingPage = pathname === "/settings/company" || pathname === "/subscription" || pathname.startsWith("/subscription/");
   if (me.company && me.company.status !== "active" && !billingPage) {
-    return <Suspended name={me.company.name} isAdmin={me.role === "company_admin"} logout={logout} />;
+    return (
+      <>
+        <Suspended name={me.company.name} isAdmin={me.role === "company_admin"} logout={logout} />
+        <SupportChat />
+      </>
+    );
   }
 
   const visible = (i: NavItem) => i.roles === "all" || (!!me.role && i.roles.includes(me.role));
@@ -137,9 +152,12 @@ function Shell({ children }: { children: ReactNode }) {
   // (e.g. /stock/requests is "Part requests", not "Sites", even though Sites also covers /stock).
   const matchLen = (i: NavItem) =>
     Math.max(-1, ...[i.href, ...(i.also ?? [])].filter((h) => pathname === h || pathname.startsWith(`${h}/`)).map((h) => h.length));
-  const activeHref = menu
-    .flatMap((g) => g.items.filter(visible))
-    .reduce<{ href: string | null; len: number }>((best, i) => (matchLen(i) > best.len ? { href: i.href, len: matchLen(i) } : best), { href: null, len: -1 }).href;
+  const visibleItems = menu.flatMap((g) => g.items.filter(visible));
+  // "Receive device" on a customer's page opens /jobs/new?customer=…: keep Customers lit there, not Dashboard.
+  const fromCustomer = pathname === "/jobs/new" && /[?&]customer=/.test(search) && visibleItems.some((i) => i.href === "/customers");
+  const activeHref = fromCustomer
+    ? "/customers"
+    : visibleItems.reduce<{ href: string | null; len: number }>((best, i) => (matchLen(i) > best.len ? { href: i.href, len: matchLen(i) } : best), { href: null, len: -1 }).href;
   // Menu pages are the top of their section; every other page gets a "Back" link at the top left.
   const menuPage = menu.some((g) => g.items.some((i) => visible(i) && i.href === pathname));
   const homeHref = me.isPlatformAdmin || !(me.role === "technician" || me.role === "head_technician") ? "/dashboard" : "/board";
@@ -217,7 +235,7 @@ function Shell({ children }: { children: ReactNode }) {
                     <span className={`truncate ${whenExpanded}`}>{i.label}</span>
                     {i.badge && badgeCount(i.badge) > 0 && (
                       <span
-                        aria-label={i.badge === "partNews" ? `${badgeCount(i.badge)} part requests answered` : `${badgeCount(i.badge)} waiting`}
+                        aria-label={i.badge === "partNews" ? `${badgeCount(i.badge)} part requests answered` : i.badge === "support" ? `${badgeCount(i.badge)} unread conversations` : `${badgeCount(i.badge)} waiting`}
                         className={`ml-auto min-w-[22px] rounded-full px-1.5 text-center text-xs font-bold ${active ? "bg-white text-primary" : "bg-danger text-white"} ${whenExpanded}`}
                       >
                         {badgeCount(i.badge)}
@@ -241,6 +259,8 @@ function Shell({ children }: { children: ReactNode }) {
           <FreshPage>{children}</FreshPage>
         </div>
       </main>
+      {/* Company staff write to the BMERC team; the platform owner answers in Support inbox instead. */}
+      {!me.isPlatformAdmin && me.companyId && <SupportChat />}
     </div>
   );
 }
@@ -427,9 +447,9 @@ export function NoAccess() {
 // Pages that exist, so "Back" without browser history can fall back to the nearest real parent page.
 const ROUTES = [
   "/account/password", "/board", "/customers", "/customers/[id]", "/dashboard", "/devices", "/devices/[id]", "/job-cards", "/jobs",
-  "/jobs/[id]", "/miner-models", "/parts", "/parts/[id]", "/platform/audit", "/platform/companies/[id]", "/platform/crypto", "/platform/health",
+  "/jobs/[id]", "/miner-models", "/parts", "/parts/[id]", "/platform/audit", "/platform/companies", "/platform/companies/[id]", "/platform/health",
   "/platform/models", "/platform/payments", "/platform/pending", "/platform/plans", "/platform/quotas", "/platform/quotas/[id]",
-  "/platform/reports", "/platform/revenue", "/platform/sites", "/repair-invoices/[id]", "/reports", "/scan", "/settings/company",
+  "/platform/reports", "/platform/revenue", "/platform/sites", "/platform/support", "/platform/transactions", "/repair-invoices/[id]", "/reports", "/scan", "/settings/company",
   "/setup", "/sites", "/sites/[id]", "/stock", "/stock/requests", "/stock/transfers", "/subscription", "/team", "/teams",
   "/technicians", "/technicians/[id]", "/users",
 ].map((r) => new RegExp(`^${r.replace(/\[id\]/g, "[^/]+")}$`));

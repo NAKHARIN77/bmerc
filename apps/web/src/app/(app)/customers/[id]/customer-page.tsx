@@ -6,6 +6,7 @@ import { api, errorMessage } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { useSession } from "@/lib/session";
 import type { CustomerDetail, JobRow, JobSummary, Page } from "@/lib/types";
+import { ShippingCard } from "@/components/shipping-address";
 import { NoAccess } from "@/components/app-shell";
 import { StatusChip } from "@/components/chips";
 import { Alert, Button, ButtonLink, Card, CellLink, ErrorState, Kpi, KpiRow, Loading, PageHeader, Table } from "@/components/ui";
@@ -85,6 +86,7 @@ export function CustomerPage() {
           <ContactItem label="Country">{c.country}</ContactItem>
         </dl>
       </Card>
+      <ShippingCard customer={c} canEdit={can("company_admin")} />
       {jobs.error ? (
         <ErrorState error={jobs.error} onRetry={jobs.reload} />
       ) : !jobs.data ? (

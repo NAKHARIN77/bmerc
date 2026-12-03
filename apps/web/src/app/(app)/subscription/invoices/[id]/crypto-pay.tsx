@@ -3,32 +3,13 @@
 import QRCode from "qrcode";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage } from "@/lib/api";
+import { shrinkImage, toBase64 } from "@/lib/image";
 import { money, type BillingInvoice } from "@/lib/billing";
 import type { CryptoWallet } from "@/lib/types";
 import { Alert, Button, Card, Field, Input } from "@/components/ui";
 
 /** Largest file the API takes (4 MB). Photos are shrunk before sending, so this mostly limits PDFs. */
 const MAX_BYTES = 4 * 1024 * 1024;
-
-/** Phone photos are several MB: redraw them at most 1600 px wide as JPEG, which keeps a slip readable at a few hundred kB. */
-async function shrinkImage(file: File): Promise<Blob> {
-  if (!file.type.startsWith("image/") || file.size < 600 * 1024) return file;
-  const bitmap = await createImageBitmap(file).catch(() => null);
-  if (!bitmap) return file;
-  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve) => canvas.toBlob((b) => resolve(b ?? file), "image/jpeg", 0.85));
-}
-
-async function toBase64(blob: Blob) {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
 
 function WalletQr({ address }: { address: string }) {
   const [src, setSrc] = useState<string | null>(null);

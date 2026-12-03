@@ -38,7 +38,9 @@ export function jobScope(user: AuthUser): Prisma.JobWhereInput {
   if (user.siteIds === null) return {};
   if (user.role === 'head_technician' || user.role === 'technician') {
     if (!user.teamId) return NOTHING;
-    return { siteId: { in: user.siteIds }, OR: [{ assigneeId: null }, { assignee: { teamId: user.teamId } }] };
+    // Head technician: the whole team. Technician: own jobs plus unassigned ones to pick up.
+    const mine = user.role === 'technician' ? { assigneeId: user.id } : { assignee: { teamId: user.teamId } };
+    return { siteId: { in: user.siteIds }, OR: [{ assigneeId: null }, mine] };
   }
   return { siteId: { in: user.siteIds } };
 }

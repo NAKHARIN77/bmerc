@@ -1,18 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useApi } from "@/lib/use-api";
 import { usd, type PlatformCompany, type PlatformOverview } from "@/lib/platform";
-import { Card, Chip, ErrorState, Kpi, Loading, PageHeader, Table, ButtonLink } from "@/components/ui";
+import { TrendCharts } from "./trend-charts";
+import { Card, Chip, ErrorState, Kpi, Loading, PageHeader } from "@/components/ui";
 
 const MONTH = new Intl.DateTimeFormat("en-GB", { month: "short", timeZone: "UTC" });
-const accessChip = (status: PlatformCompany["status"]) =>
-  status === "active" ? <Chip tone="success">Active</Chip> : status === "suspended" ? <Chip tone="danger">Suspended</Chip> : <Chip tone="neutral">Closed</Chip>;
 
 /** Platform owner home (prototype "Platform dashboard (new)"): all companies combined. */
 export function PlatformDashboard() {
-  const router = useRouter();
   const overview = useApi<PlatformOverview>("/platform/overview");
   const companies = useApi<PlatformCompany[]>("/platform/companies");
   if (overview.error || companies.error) return <ErrorState error={(overview.error ?? companies.error)!} onRetry={() => (overview.reload(), companies.reload())} />;
@@ -39,7 +36,7 @@ export function PlatformDashboard() {
 
   return (
     <>
-      <PageHeader title="Platform overview" subtitle="All companies combined. Open a company to see its sites" />
+      <PageHeader title="Platform overview" subtitle="All companies combined" />
       <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Kpi label="Companies" value={list.length} caption={`${active} active, ${suspended} suspended · ${paying} on a paid plan`} icon="building" />
         <Kpi label="Open jobs" value={o.jobs.open} caption="Across all companies" tone="info" icon="wrench" />
@@ -47,36 +44,6 @@ export function PlatformDashboard() {
         {/* Same numbers as the Pending payments page: "To confirm" first, then every unpaid plan invoice. */}
         <Kpi label="To confirm" value={o.toConfirm} caption={`Company says it has paid · ${o.pendingPayments} unpaid in all`} tone="warn" />
       </div>
-
-      <div className="mb-3 flex items-center justify-between">
-        <b className="text-base">Companies</b>
-        <ButtonLink href="/register" variant="secondary" className="h-9">
-          + Add company
-        </ButtonLink>
-      </div>
-      <Table
-        rows={list}
-        rowKey={(c) => c.id}
-        onRowClick={(c) => router.push(`/platform/companies/${c.id}`)}
-        columns={[
-          { header: "Company", cell: (c) => <Link className="font-semibold text-info" href={`/platform/companies/${c.id}`}>{c.name}</Link> },
-          { header: "Plan", cell: (c) => c.plan?.name ?? "—" },
-          { header: "Status", cell: (c) => accessChip(c.status) },
-          { header: "Sites", cell: (c) => c.sites },
-          { header: "Open jobs", emphasis: true, cell: (c) => c.jobs.open },
-          { header: "Waiting parts", cell: (c) => c.jobs.waitingParts },
-          { header: "Cannot repair", cell: (c) => c.jobs.cannotRepair },
-          {
-            header: "",
-            className: "text-right",
-            cell: (c) => (
-              <ButtonLink href={`/platform/companies/${c.id}`} variant="secondary" className="h-8">
-                View sites
-              </ButtonLink>
-            ),
-          },
-        ]}
-      />
 
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
         <div className="rounded-xl bg-[#eef1f8] p-4">
@@ -120,24 +87,27 @@ export function PlatformDashboard() {
         </Link>
       </div>
 
-      <div className="mt-5 grid gap-4 lg:grid-cols-[1.6fr_1fr]">
-        <div>
-          <b className="text-base">Companies overview</b>
-          <div className="mt-3">
-            <Table
-              rows={list}
-              rowKey={(c) => c.id}
-              onRowClick={(c) => router.push(`/platform/companies/${c.id}`)}
-              columns={[
-                { header: "Company", cell: (c) => c.name },
-                { header: "Sites", cell: (c) => c.sites },
-                { header: "Users", cell: (c) => c.usage.users },
-                { header: "Open jobs", cell: (c) => c.jobs.open },
-                { header: "Status", cell: (c) => accessChip(c.status) },
-              ]}
-            />
+      <div className="mt-5 grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]">
+        <Link href="/platform/companies" className="block rounded-xl bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,.05)] hover:shadow-[0_4px_14px_rgba(0,99,152,.2)]">
+          <div className="flex items-center justify-between">
+            <b className="text-base">Companies</b>
+            <span className="text-sm font-semibold text-info">View all companies →</span>
           </div>
-        </div>
+          <div className="mt-4 grid grid-cols-3 gap-3 text-center">
+            <div className="rounded-lg bg-[#d1fae5] p-3">
+              <div className="text-2xl font-bold text-success">{active}</div>
+              <div className="text-xs text-muted">Active</div>
+            </div>
+            <div className="rounded-lg bg-[#fde8e8] p-3">
+              <div className="text-2xl font-bold text-danger">{suspended}</div>
+              <div className="text-xs text-muted">Suspended</div>
+            </div>
+            <div className="rounded-lg bg-[#eef1f8] p-3">
+              <div className="text-2xl font-bold text-navy">{paying}</div>
+              <div className="text-xs text-muted">On a paid plan</div>
+            </div>
+          </div>
+        </Link>
         <Card>
           <b className="text-base">Job status</b>
           <div
@@ -156,6 +126,7 @@ export function PlatformDashboard() {
           <p className="mt-2 text-xs text-muted">Counts only. The platform owner cannot open repair jobs.</p>
         </Card>
       </div>
+      <TrendCharts />
     </>
   );
 }
