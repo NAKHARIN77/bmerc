@@ -196,9 +196,11 @@ describe('Plan billing: checkout, report a transfer, owner confirms (e2e)', () =
     const pending = (await http().get('/api/v1/platform/invoices?status=open').set(as(OWNER)).expect(200)).body.items;
     expect(pending.find((p: { id: string }) => p.id === a.id)).toBeTruthy();
 
+    // A limit exception the owner agreed for the old plan must not follow the company to the new one.
+    await db.subscription.update({ where: { companyId: before.companyId }, data: { overrideLimits: { maxJobsPerMonth: 200 } } });
     // The platform owner settles an invoice by hand (e.g. a USDT transfer checked against the wallet).
     await http().post(`/api/v1/platform/invoices/${a.id}/mark-paid`).set(as(OWNER)).send({ paymentRef: 'USDT (TRC20 (Tron)) · TX 9AB12345' }).expect(201);
-    const after = await db.subscription.findUniqueOrThrow({ where: { companyId: before.companyId }, select: { planId: true, status: true } });
-    expect(after).toEqual({ planId: pro.id, status: 'active' });
+    const after = await db.subscription.findUniqueOrThrow({ where: { companyId: before.companyId }, select: { planId: true, status: true, overrideLimits: true } });
+    expect(after).toEqual({ planId: pro.id, status: 'active', overrideLimits: null });
   });
 });
