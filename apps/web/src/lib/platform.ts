@@ -23,6 +23,8 @@ export interface PlatformOverview {
   collectedThisMonthCents: number;
   outstandingCents: number;
   pendingPayments: number;
+  /** Open invoices the company attached proof of payment to ("To confirm" on Pending payments). */
+  toConfirm: number;
   companies: Partial<Record<"active" | "suspended" | "closed", number>>;
   jobs: { byStatus: Partial<Record<string, number>>; open: number };
   revenue: Array<{ month: string; collectedCents: number }>;
