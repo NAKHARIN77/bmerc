@@ -44,7 +44,8 @@ export function PlatformDashboard() {
         <Kpi label="Companies" value={list.length} caption={`${active} active, ${suspended} suspended · ${paying} on a paid plan`} icon="building" />
         <Kpi label="Open jobs" value={o.jobs.open} caption="Across all companies" tone="info" icon="wrench" />
         <Kpi label="Collected" value={usd(o.collectedThisMonthCents)} caption="Paid this month" tone="success" />
-        <Kpi label="Pending payments" value={o.pendingPayments} caption="Waiting to confirm" tone="warn" />
+        {/* Same numbers as the Pending payments page: "To confirm" first, then every unpaid plan invoice. */}
+        <Kpi label="To confirm" value={o.toConfirm} caption={`Company says it has paid · ${o.pendingPayments} unpaid in all`} tone="warn" />
       </div>
 
       <div className="mb-3 flex items-center justify-between">

@@ -63,6 +63,10 @@ describe('Platform owner console (e2e)', () => {
     const overview = (await get(OWNER, '/platform/overview').expect(200)).body;
     expect(overview.jobs.open).toBeGreaterThan(0);
     expect(overview.revenue).toHaveLength(6);
+    // "To confirm" counts only invoices with proof attached, like the Pending payments page.
+    const open = (await get(OWNER, '/platform/invoices?status=open').expect(200)).body.items as Array<{ slipUploadedAt: string | null }>;
+    expect(overview.toConfirm).toBe(open.filter((i) => i.slipUploadedAt).length);
+    expect(overview.pendingPayments).toBe(open.length);
   });
 
   it('counts the technicians at each site (teams sit behind row-level security)', async () => {

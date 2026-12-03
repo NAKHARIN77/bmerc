@@ -140,6 +140,8 @@ export class PlatformController {
       collectedThisMonthCents: revenue[5].collectedCents,
       outstandingCents: open.filter((i) => i.dueAt < now).reduce((a, i) => a + total(i), 0),
       pendingPayments: open.length,
+      // Same rule as "To confirm" on the Pending payments page: the company attached proof of payment.
+      toConfirm: open.filter((i) => i.slipUploadedAt).length,
       companies: Object.fromEntries(companies.map((c) => [c.status, c._count._all])),
       jobs: { byStatus, open: OPEN.reduce((a, s) => a + (byStatus[s] ?? 0), 0) },
       revenue,
