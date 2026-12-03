@@ -24,6 +24,15 @@ export function ChangePasswordPage() {
     const newPassword = String(f.get("newPassword") ?? "");
     setError(null);
     setFields({});
+    // Same order as the reset and invite forms: a Thai keyboard is the likelier slip than a typo.
+    if (newPassword.length < 8) {
+      setFields({ newPassword: "Use at least 8 characters" });
+      return;
+    }
+    if (!/^[\x20-\x7E]+$/.test(newPassword)) {
+      setFields({ newPassword: "Use English letters, numbers and symbols only. Is the keyboard set to Thai?" });
+      return;
+    }
     if (newPassword !== String(f.get("confirm") ?? "")) {
       setFields({ confirm: "The two new passwords do not match" });
       return;

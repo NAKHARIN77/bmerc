@@ -1,8 +1,9 @@
-import type { PrismaClient } from '../generated/prisma/client.js';
+import { Prisma, type PrismaClient } from '../generated/prisma/client.js';
 
 /**
  * Marks a plan invoice paid and applies what it pays for, in one transaction:
- * the plan and period it covers (a new plan brings its credit weights; a renewal keeps the old ones),
+ * the plan and period it covers (a new plan brings its credit weights and clears limit overrides;
+ * a renewal keeps both),
  * and a suspended company becomes active again when nothing else is overdue.
  * Used by the platform owner's "Confirm payment" and by the Stripe webhook.
  * Returns null when the invoice is not open (already paid or void), so a repeated webhook does nothing.
@@ -30,7 +31,14 @@ export async function settleInvoice(
     if (inv.planId) {
       await tx.subscription.update({
         where: { companyId: inv.companyId },
-        data: { planId: inv.planId, status: 'active', currentPeriodStart: inv.periodStart, currentPeriodEnd: inv.periodEnd, ...(newPlan ? { creditWeights: newPlan.creditWeights ?? undefined } : {}) },
+        data: {
+          planId: inv.planId,
+          status: 'active',
+          currentPeriodStart: inv.periodStart,
+          currentPeriodEnd: inv.periodEnd,
+          // A new plan brings its own weights and limits; an exception agreed for the old plan no longer applies.
+          ...(newPlan ? { creditWeights: newPlan.creditWeights ?? undefined, overrideLimits: Prisma.DbNull } : {}),
+        },
       });
     }
     if (reactivated) await tx.company.update({ where: { id: inv.companyId }, data: { status: 'active' } });
