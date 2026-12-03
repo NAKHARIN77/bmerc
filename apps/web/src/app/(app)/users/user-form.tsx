@@ -71,7 +71,9 @@ function UserForm({ user, isSelf, sites, teams }: { user: UserRow | null; isSelf
         setRole("technician");
         setSiteIds([]);
       }
-      router.replace(mailFailed ? "/users?mail=failed" : "/users");
+      // A new person: the list says whether their invite went out (same message as the setup wizard).
+      const sent = user ? "" : `?${new URLSearchParams({ invited: String(body.fullName ?? ""), email: String(body.email ?? "") })}`;
+      router.replace(mailFailed ? "/users?mail=failed" : `/users${sent}`);
     } catch (err) {
       const byField = err instanceof ApiError ? err.fieldErrors() : {};
       setFields(byField);

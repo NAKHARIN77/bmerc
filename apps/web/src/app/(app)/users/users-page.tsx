@@ -19,9 +19,18 @@ export function UsersPage() {
   const users = useApi<UserRow[]>(allowed ? "/users" : null);
   const sites = useApi<Site[]>(allowed ? "/sites" : null);
   const teams = useApi<Team[]>(allowed ? "/teams" : null);
-  // The invite form sends ?mail=failed when the person was saved but their email did not go out.
-  const mailFailed = useSearchParams().get("mail") === "failed";
-  const [notice, setNotice] = useState<{ tone: "success" | "danger"; text: string } | null>(mailFailed ? { tone: "danger", text: INVITE_EMAIL_FAILED } : null);
+  // The invite form sends ?mail=failed when the person was saved but their email did not go out,
+  // and ?invited=<name>&email=<email> when it did (same message as the setup wizard).
+  const params = useSearchParams();
+  const mailFailed = params.get("mail") === "failed";
+  const invited = params.get("invited");
+  const [notice, setNotice] = useState<{ tone: "success" | "danger"; text: string } | null>(
+    mailFailed
+      ? { tone: "danger", text: INVITE_EMAIL_FAILED }
+      : invited
+        ? { tone: "success", text: `✓ Invite sent to ${invited}${params.get("email") ? ` (${params.get("email")})` : ""}. They appear below as "Invited" until they set their password.` }
+        : null,
+  );
   const [q, setQ] = useState("");
 
   const siteName = useMemo(() => new Map((sites.data ?? []).map((s) => [s.id, s.name])), [sites.data]);
