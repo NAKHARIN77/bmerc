@@ -25,7 +25,7 @@ describe('Company reports (e2e)', () => {
     app = mod.createNestApplication();
     configureApp(app);
     await app.init();
-    for (const email of [ADMIN, TECH, STOCK]) {
+    for (const email of [ADMIN, TECH, STOCK, 'head@siamhash.demo']) {
       tokens[email] = (await http().post('/api/v1/auth/login').send({ email, password: PW }).expect(200)).body.accessToken;
     }
   });
@@ -36,6 +36,22 @@ describe('Company reports (e2e)', () => {
     const csv = await get(ADMIN, '/reports/completed?period=week&format=csv').expect(200);
     expect(csv.headers['content-type']).toContain('text/csv');
     expect(csv.text).toContain('Period,Jobs passed QC');
+  });
+
+  it('report overview: jobs, turnaround, money, parts and technicians for a date range; money only for admins and managers', async () => {
+    const year = new Date().getUTCFullYear();
+    const path = `/reports/overview?from=${year}-01-01&to=${year}-12-31&group=month`;
+    await get(TECH, path).expect(403);
+    await get(STOCK, path).expect(403);
+    await get(ADMIN, `/reports/overview?from=${year}-12-31&to=${year}-01-01`).expect(400);
+    const r = (await get(ADMIN, path).expect(200)).body;
+    expect(r.series).toHaveLength(12);
+    expect(r.series.reduce((a: number, x: { received: number }) => a + x.received, 0)).toBe(r.totals.received);
+    expect(r.totals.received).toBeGreaterThan(0);
+    expect(typeof r.totals.moneyCents).toBe('number');
+    const head = (await get('head@siamhash.demo', path).expect(200)).body;
+    expect(head.totals.moneyCents).toBeNull(); // a head technician does not see money
+    expect(head.series[0].moneyCents).toBeNull();
   });
 
   it('turnaround, parts usage and jobs by technician', async () => {

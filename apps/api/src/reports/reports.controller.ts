@@ -3,7 +3,7 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import { DbService } from '../db/db.service.js';
 import { parse } from '../common/http.js';
-import { periods } from '../common/periods.js';
+import { periods, RangeQuery, rangeBuckets } from '../common/periods.js';
 import { CurrentUser, Roles } from '../auth/decorators.js';
 import type { AuthUser } from '../auth/auth-user.js';
 import { jobScope } from '../auth/scope.js';
@@ -25,6 +25,86 @@ function csv(res: Response, name: string, header: string[], rows: Array<Array<st
 @Controller('reports')
 export class ReportsController {
   constructor(private readonly db: DbService) {}
+
+  /**
+   * The company Reports page (rebuilt 2026-12-04): for a date range grouped by day, week or month — jobs received,
+   * passed QC and returned, average days from intake to return, money collected on repair invoices (admins and site
+   * managers only), parts used per site and jobs per technician. Everything stays inside what the user may see.
+   */
+  @Roles('company_admin', 'site_manager', 'head_technician')
+  @Get('overview')
+  async overview(@CurrentUser() me: AuthUser, @Query() query: unknown) {
+    const q = parse(RangeQuery, query);
+    const { from, to, buckets } = rangeBuckets(q);
+    const db = this.db.tenant(me);
+    const seesMoney = me.role === 'company_admin' || me.role === 'site_manager';
+    const inRange = { gte: from, lt: to };
+    const [jobs, open, payments, moves, company] = await Promise.all([
+      db.job.findMany({
+        where: { AND: [jobScope(me), { OR: [{ receivedAt: inRange }, { qcPassedAt: inRange }, { dispatchedAt: inRange }] }] },
+        select: { receivedAt: true, qcPassedAt: true, dispatchedAt: true, status: true, assignee: { select: { id: true, fullName: true } } },
+      }),
+      db.job.findMany({
+        where: { AND: [jobScope(me), { status: { in: ['todo', 'in_repair', 'waiting_parts'] } }] },
+        select: { status: true, assignee: { select: { id: true, fullName: true } } },
+      }),
+      seesMoney
+        ? db.jobPayment.findMany({ where: { status: 'confirmed', paidAt: inRange, invoice: { job: jobScope(me) } }, select: { amountCents: true, paidAt: true, invoice: { select: { currency: true } } } })
+        : Promise.resolve([]),
+      db.stockMovement.findMany({
+        where: { jobId: { not: null }, createdAt: inRange, ...(me.siteIds === null ? {} : { siteId: { in: me.siteIds } }) },
+        select: { qty: true, createdAt: true, site: { select: { id: true, name: true } }, part: { select: { id: true, name: true, sku: true, unit: true } } },
+      }),
+      this.db.raw.company.findUnique({ where: { id: me.companyId! }, select: { currency: true } }),
+    ]);
+    const days = (j: { receivedAt: Date; dispatchedAt: Date | null }) => (j.dispatchedAt!.getTime() - j.receivedAt.getTime()) / DAY;
+    const avg = (xs: number[]) => (xs.length ? Math.round((xs.reduce((a, x) => a + x, 0) / xs.length) * 10) / 10 : null);
+    const series = buckets.map((b) => {
+      const inB = (d: Date | null) => !!d && d >= b.from && d < b.to;
+      const returned = jobs.filter((j) => inB(j.dispatchedAt));
+      return {
+        label: b.label,
+        from: b.from.toISOString(),
+        received: jobs.filter((j) => inB(j.receivedAt)).length,
+        passedQc: jobs.filter((j) => inB(j.qcPassedAt)).length,
+        returned: returned.length,
+        avgDays: avg(returned.map(days)),
+        partsUsed: moves.filter((m) => inB(m.createdAt)).reduce((a, m) => a - m.qty, 0),
+        moneyCents: seesMoney ? payments.filter((p) => inB(p.paidAt)).reduce((a, p) => a + p.amountCents, 0) : null,
+      };
+    });
+    const returnedAll = jobs.filter((j) => j.dispatchedAt && j.dispatchedAt >= from && j.dispatchedAt < to);
+
+    const tech = new Map<string, { name: string; passedQc: number; open: number }>();
+    const row = (a: { id: string; fullName: string }) => tech.get(a.id) ?? { name: a.fullName, passedQc: 0, open: 0 };
+    for (const j of jobs) if (j.assignee && j.qcPassedAt && j.qcPassedAt >= from && j.qcPassedAt < to) tech.set(j.assignee.id, { ...row(j.assignee), passedQc: row(j.assignee).passedQc + 1 });
+    for (const j of open) if (j.assignee) tech.set(j.assignee.id, { ...row(j.assignee), open: row(j.assignee).open + 1 });
+
+    const parts = new Map<string, { site: string; part: string; sku: string; unit: string; used: number }>();
+    for (const m of moves) {
+      const k = `${m.site.id}:${m.part.id}`;
+      const r = parts.get(k) ?? { site: m.site.name, part: m.part.name, sku: m.part.sku, unit: m.part.unit, used: 0 };
+      r.used += -m.qty; // out is negative; a return to stock cancels it
+      parts.set(k, r);
+    }
+    return {
+      from: from.toISOString(),
+      to: to.toISOString(),
+      currency: payments[0]?.invoice.currency ?? company?.currency ?? 'USD',
+      totals: {
+        received: series.reduce((a, s) => a + s.received, 0),
+        passedQc: series.reduce((a, s) => a + s.passedQc, 0),
+        returned: returnedAll.length,
+        avgDays: avg(returnedAll.map(days)),
+        partsUsed: series.reduce((a, s) => a + s.partsUsed, 0),
+        moneyCents: seesMoney ? series.reduce((a, s) => a + (s.moneyCents ?? 0), 0) : null,
+        openNow: { todo: open.filter((j) => j.status === 'todo').length, inRepair: open.filter((j) => j.status === 'in_repair').length, waitingParts: open.filter((j) => j.status === 'waiting_parts').length },
+      },
+      series,
+      technicians: [...tech.values()].sort((a, b) => b.passedQc - a.passedQc || b.open - a.open || a.name.localeCompare(b.name)),
+      parts: [...parts.values()].filter((r) => r.used > 0).sort((a, b) => b.used - a.used || a.site.localeCompare(b.site)),
+    };
+  }
 
   /** Jobs that passed QC per day, week or month (the bar chart). */
   @Roles('company_admin', 'site_manager', 'head_technician')
