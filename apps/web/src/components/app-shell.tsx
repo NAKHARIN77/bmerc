@@ -116,7 +116,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 /**
- * Menu: full width on wide screens, icon rail below 1024px.
+ * Menu: full width on wide screens, icon rail below 1024px, hidden on phones (below 640px).
  * The toggle flips that default: wide → rail, narrow → full menu over the page.
  */
 function Shell({ children }: { children: ReactNode }) {
@@ -166,7 +166,8 @@ function Shell({ children }: { children: ReactNode }) {
   // Classes for "shown when the menu is expanded" and the aside width, per screen size.
   const whenExpanded = flipped ? "inline lg:hidden" : "hidden lg:inline";
   const labelWhenExpanded = flipped ? "block lg:hidden" : "hidden lg:block";
-  const asideWidth = flipped ? "w-64 lg:w-[72px]" : "w-[72px] lg:w-64";
+  // Phones (below 640px): no rail, so the page gets the full width; ☰ opens the full menu over the page.
+  const asideWidth = flipped ? "w-64 lg:w-[72px]" : "hidden sm:block w-[72px] lg:w-64";
   const mainMargin = flipped ? "lg:ml-[72px]" : "lg:ml-64";
   // Icon rail: icons centred with no side padding, as in the prototype.
   const linkPad = flipped ? "px-5 lg:justify-center lg:px-0" : "justify-center px-0 lg:justify-start lg:px-5";
@@ -249,7 +250,7 @@ function Shell({ children }: { children: ReactNode }) {
         })}
       </aside>
 
-      <main className={`ml-[72px] min-h-screen pt-16 transition-[margin] ${mainMargin}`}>
+      <main className={`ml-0 sm:ml-[72px] min-h-screen pt-16 transition-[margin] ${mainMargin}`}>
         <div className="px-4 pb-12 pt-6 sm:px-6">
           <OfflineBanner />
           <QuotaBanner />
