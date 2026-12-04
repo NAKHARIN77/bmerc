@@ -68,7 +68,7 @@ export function TrendCharts() {
   );
 }
 
-function ChartCard({ title, note, total, children }: { title: string; note: string; total?: string; children: React.ReactNode }) {
+export function ChartCard({ title, note, total, children }: { title: string; note: string; total?: string; children: React.ReactNode }) {
   return (
     <Card>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -84,10 +84,11 @@ function ChartCard({ title, note, total, children }: { title: string; note: stri
 }
 
 /** Vertical bars (grouped when there are two series), with a hover tooltip and a legend for two series. */
-function Bars({ labels, series, format }: { labels: string[]; series: Array<{ name: string; color: string; values: number[] }>; format: (v: number) => string }) {
+export function Bars({ labels, series, format }: { labels: string[]; series: Array<{ name: string; color: string; values: number[] }>; format: (v: number) => string }) {
   const [hover, setHover] = useState<number | null>(null);
   const max = Math.max(1, ...series.flatMap((s) => s.values));
-  const many = labels.length > 6;
+  // About eight labels at most under the bars, so they never run into each other.
+  const step = Math.max(1, Math.ceil(labels.length / 8));
   return (
     <div>
       {series.length > 1 && (
@@ -132,8 +133,10 @@ function Bars({ labels, series, format }: { labels: string[]; series: Array<{ na
       </div>
       <div className="mt-1.5 flex gap-1.5 text-[11px] text-muted">
         {labels.map((label, i) => (
-          <span key={label + i} className="flex-1 truncate text-center">
-            {!many || i % 2 === labels.length % 2 ? label : ""}
+          <span key={label + i} className="relative h-4 flex-1">
+            {(labels.length - 1 - i) % step === 0 && (
+              <span className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap">{label.replace("Week of ", "")}</span>
+            )}
           </span>
         ))}
       </div>
@@ -142,7 +145,7 @@ function Bars({ labels, series, format }: { labels: string[]; series: Array<{ na
 }
 
 /** A ring with each slice's name, count and share beside it. */
-function Donut({ slices }: { slices: Array<{ name: string; value: number; color: string }> }) {
+export function Donut({ slices }: { slices: Array<{ name: string; value: number; color: string }> }) {
   const total = slices.reduce((a, s) => a + s.value, 0);
   if (!total) return <p className="text-sm text-muted">No companies yet.</p>;
   // Each slice starts where the ones before it end.

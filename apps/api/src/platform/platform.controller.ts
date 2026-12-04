@@ -409,6 +409,81 @@ export class PlatformController {
     };
   }
 
+  /**
+   * Platform Reports (rebuilt 2026-12-04): for a date range grouped by day, week or month — new companies, repair
+   * jobs received and passed QC across all companies (counts only), and money received before VAT; plus where the
+   * platform stands today (companies by plan and the monthly amount the active ones are billed).
+   */
+  @LogView('platform_reports')
+  @Get('report')
+  async report(@Query() query: unknown) {
+    const q = parse(IncomeQuery, query);
+    const from = new Date(`${q.from}T00:00:00Z`);
+    const to = new Date(new Date(`${q.to}T00:00:00Z`).getTime() + 86_400_000);
+    const bad = (msg: string, field: string) => new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_FAILED', msg, [{ path: [field], message: msg }]);
+    if (to <= from) throw bad('The end date is before the start date', 'to');
+    if (to.getTime() - from.getTime() > 3 * 366 * 86_400_000) throw bad('Pick at most 3 years', 'from');
+    if (q.group === 'day' && to.getTime() - from.getTime() > 92 * 86_400_000) throw bad('Daily view covers at most 3 months. Use Weekly or Monthly', 'group');
+
+    const [companies, paid, jobs, plans] = await Promise.all([
+      this.db.raw.company.findMany({
+        where: { createdAt: { gte: from, lt: to } },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, name: true, country: true, createdAt: true, status: true, subscription: { select: { plan: { select: { name: true } } } } },
+      }),
+      this.db.raw.invoice.findMany({ where: { status: 'paid', paidAt: { gte: from, lt: to } }, select: { amountCents: true, paidAt: true } }),
+      this.db.raw.$queryRaw<Array<{ day: Date; received: bigint; completed: bigint }>>`SELECT * FROM platform_jobs_by_day(${from}::timestamp, ${to}::timestamp)`,
+      this.db.raw.plan.findMany({
+        orderBy: { priceCents: 'asc' },
+        select: { name: true, priceCents: true, isActive: true, subscriptions: { select: { company: { select: { status: true } } } } },
+      }),
+    ]);
+
+    const DAY = 86_400_000;
+    const start = (d: Date) =>
+      q.group === 'month' ? new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1))
+        : q.group === 'week' ? new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - ((d.getUTCDay() + 6) % 7) * DAY)
+          : new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+    const next = (d: Date) => (q.group === 'month' ? new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)) : new Date(d.getTime() + (q.group === 'week' ? 7 : 1) * DAY));
+    const fmt = (d: Date, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-GB', { ...o, timeZone: 'UTC' }).format(d);
+    const series: Array<{ label: string; from: string; newCompanies: number; jobsReceived: number; jobsCompleted: number; revenueCents: number }> = [];
+    for (let b = start(from); b < to; b = next(b)) {
+      const e = next(b);
+      const inB = (d: Date) => d >= b && d < e;
+      const js = jobs.filter((j) => inB(new Date(j.day)));
+      series.push({
+        label: q.group === 'month' ? fmt(b, { month: 'short', year: 'numeric' }) : q.group === 'week' ? `Week of ${fmt(b, { day: 'numeric', month: 'short' })}` : fmt(b, { day: 'numeric', month: 'short' }),
+        from: b.toISOString(),
+        newCompanies: companies.filter((c) => inB(c.createdAt)).length,
+        jobsReceived: js.reduce((a, j) => a + Number(j.received), 0),
+        jobsCompleted: js.reduce((a, j) => a + Number(j.completed), 0),
+        revenueCents: paid.filter((i) => inB(i.paidAt!)).reduce((a, i) => a + i.amountCents, 0),
+      });
+    }
+    const byPlan = plans
+      .map((p) => {
+        const active = p.subscriptions.filter((s) => s.company.status === 'active').length;
+        return { plan: p.name, priceCents: p.priceCents, forSale: p.isActive, companies: p.subscriptions.length, active, monthlyCents: active * p.priceCents };
+      })
+      .filter((p) => p.companies > 0 || p.forSale);
+    const sum = (k: 'newCompanies' | 'jobsReceived' | 'jobsCompleted' | 'revenueCents') => series.reduce((a, r) => a + r[k], 0);
+    return {
+      currency: 'USD',
+      from: from.toISOString(),
+      to: to.toISOString(),
+      totals: { newCompanies: sum('newCompanies'), jobsReceived: sum('jobsReceived'), jobsCompleted: sum('jobsCompleted'), revenueCents: sum('revenueCents') },
+      today: {
+        companies: byPlan.reduce((a, p) => a + p.companies, 0),
+        active: byPlan.reduce((a, p) => a + p.active, 0),
+        paying: byPlan.filter((p) => p.priceCents > 0).reduce((a, p) => a + p.active, 0),
+        monthlyCents: byPlan.reduce((a, p) => a + p.monthlyCents, 0),
+      },
+      series,
+      byPlan,
+      newCompanies: companies.map((c) => ({ id: c.id, name: c.name, country: c.country, status: c.status, plan: c.subscription?.plan.name ?? null, createdAt: c.createdAt })),
+    };
+  }
+
   /** Owner reports: companies by plan and new companies per day, week or month. */
   @Get('reports')
   async reports(@Query() query: unknown) {

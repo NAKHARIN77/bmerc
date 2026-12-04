@@ -204,4 +204,18 @@ describe('Platform owner console (e2e)', () => {
     expect(r.plans.length).toBeGreaterThan(0);
     expect((await get(OWNER, '/platform/trends').expect(200)).body.months).toHaveLength(6);
   });
+  it('reports: new companies, job counts and money per period in a date range; companies by plan today', async () => {
+    await get(ADMIN, '/platform/report?from=2026-01-01&to=2026-12-31').expect(403);
+    await get(OWNER, '/platform/report?from=2026-12-31&to=2026-01-01').expect(400);
+    const year = new Date().getUTCFullYear();
+    const r = (await get(OWNER, `/platform/report?from=${year}-01-01&to=${year}-12-31&group=month`).expect(200)).body;
+    expect(r.series).toHaveLength(12);
+    expect(r.totals.newCompanies).toBe(r.newCompanies.length);
+    expect(r.series.reduce((a: number, s: { jobsReceived: number }) => a + s.jobsReceived, 0)).toBe(r.totals.jobsReceived);
+    expect(r.totals.jobsReceived).toBeGreaterThan(0); // counts work through row-level security
+    expect(r.byPlan.length).toBeGreaterThan(0);
+    expect(r.today.companies).toBeGreaterThanOrEqual(r.today.active);
+    const w = (await get(OWNER, `/platform/report?from=${year}-11-01&to=${year}-11-30&group=week`).expect(200)).body;
+    expect(w.series.length).toBeGreaterThanOrEqual(5);
+  });
 });
