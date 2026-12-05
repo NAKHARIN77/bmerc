@@ -247,7 +247,13 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     expect(pass.body.status).toBe('qc_passed');
     expect(pass.body.qrCode).toMatch(/^BMERC-/);
     await post(TECH, `/jobs/${id}/label/printed`, { copies: 2 }).expect(201);
+    // Pressed again: refused unless it is a deliberate reprint.
+    const again = await post(TECH, `/jobs/${id}/label/printed`, {}).expect(409);
+    expect(again.body.code).toBe('ALREADY_PRINTED');
+    await post(TECH, `/jobs/${id}/label/printed`, { reprint: true }).expect(201);
     const job = (await get(TECH, `/jobs/${id}`).expect(200)).body;
+    expect(job.qrPrintLogs).toHaveLength(2);
+    job.qrPrintLogs.reverse(); // oldest first, so [0] is the first print
     expect(job.tests.map((t: { passed: boolean }) => t.passed)).toEqual([true, false]);
     expect(job.qrPrintLogs[0]).toMatchObject({ copies: 2, by: expect.any(String) });
   });

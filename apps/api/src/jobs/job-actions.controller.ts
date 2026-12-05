@@ -55,7 +55,8 @@ const TestBody = z.object({
   workDone: text(2000).optional(),
   results: z.object({ hb1: Result, hb2: Result, hb3: Result, ctrl: Result, psu: Result, fan: Result }),
 });
-const PrintedBody = z.object({ copies: z.number().int().min(1).max(100).default(1) });
+// reprint: the label was printed before and is printed again on purpose (lost or damaged label).
+const PrintedBody = z.object({ copies: z.number().int().min(1).max(100).default(1), reprint: z.boolean().default(false) });
 
 const MSG_REQUIRED = { waiting_parts: 'Say which parts you are waiting for', unrepairable: 'Give the reason it cannot be repaired' } as const;
 
@@ -345,10 +346,14 @@ export class JobActionsController {
   @Roles(...COMPANY_ROLES)
   @Post(':id/label/printed')
   async printed(@CurrentUser() me: AuthUser, @Param('id') id: string, @Body() body: unknown) {
-    const { copies } = parse(PrintedBody, body ?? {});
+    const { copies, reprint } = parse(PrintedBody, body ?? {});
     await this.db.tenantTx(me, async (tx) => {
       const job = await this.lockJob(tx, me, id);
       if (job.status !== 'qc_passed' && job.status !== 'dispatched') throw conflict('NOT_QC_PASSED', 'Only jobs that passed QC can print a label');
+      // A second "printed" for the same job must be a deliberate reprint, so repeated clicks do not fill the history.
+      if (!reprint && (await tx.qrPrintLog.count({ where: { jobId: job.id } })) > 0) {
+        throw conflict('ALREADY_PRINTED', 'This label is already marked as printed. Use Reprint to print it again');
+      }
       await tx.qrPrintLog.create({ data: { companyId: me.companyId!, jobId: job.id, printedBy: me.id, copies } });
     });
     return { ok: true };
