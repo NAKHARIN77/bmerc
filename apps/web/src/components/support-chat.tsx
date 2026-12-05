@@ -122,7 +122,7 @@ export function SupportChat() {
   return (
     <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-3 print:hidden sm:bottom-6 sm:right-6">
       {open && (
-        <div role="dialog" aria-label="Support team" className="flex h-[min(560px,calc(100vh-7rem))] w-[calc(100vw-2rem)] max-w-[380px] flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-[0_16px_48px_rgba(2,36,72,.22)]">
+        <div role="dialog" aria-label="Support team" className="flex h-[min(560px,calc(100dvh-7rem))] w-[calc(100vw-2rem)] max-w-[380px] flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-[0_16px_48px_rgba(2,36,72,.22)]">
           <div className="flex items-start gap-3 border-b border-line p-4">
             <span className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[#e6f0f8] text-info" aria-hidden="true">
               <Icon name="headset" size={22} />
