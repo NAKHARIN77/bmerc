@@ -73,12 +73,15 @@ export function LabelPage() {
   const options: Array<Pick<JobRow, "id" | "number" | "device">> = [...(qcJobs.data?.items ?? [])];
   if (j && !options.some((o) => o.id === j.id)) options.unshift(j);
 
-  async function markPrinted() {
+  // Printed once already: the button shows "✓ Printed"; printing again is a confirmed Reprint.
+  const printedBefore = (j?.qrPrintLogs.length ?? 0) > 0;
+  async function markPrinted(reprint = false) {
     if (!j) return;
+    if (reprint && !window.confirm(`Reprint the label for ${j.number}? Do this only if the first label was lost or damaged.`)) return;
     setBusy(true);
     setError(null);
     try {
-      await api(`/jobs/${j.id}/label/printed`, { method: "POST", body: { copies: 1 } });
+      await api(`/jobs/${j.id}/label/printed`, { method: "POST", body: { copies: 1, reprint } });
       job.reload();
     } catch (e) {
       setError(errorMessage(e));
@@ -114,9 +117,20 @@ export function LabelPage() {
         actions={
           <>
             {back}
-            <Button variant="secondary" busy={busy} disabled={!j} onClick={markPrinted}>
-              Mark as printed
-            </Button>
+            {printedBefore ? (
+              <>
+                <Button variant="secondary" disabled>
+                  ✓ Printed
+                </Button>
+                <Button variant="secondary" busy={busy} onClick={() => void markPrinted(true)}>
+                  Reprint
+                </Button>
+              </>
+            ) : (
+              <Button variant="secondary" busy={busy} disabled={!j} onClick={() => void markPrinted()}>
+                Mark as printed
+              </Button>
+            )}
             <Button onClick={() => window.print()} disabled={!img}>
               Print label
             </Button>
@@ -161,7 +175,8 @@ export function LabelPage() {
             rowKey={(l) => l.id}
             empty="No labels printed yet"
             columns={[
-              { header: "Ticket", cell: () => j?.number },
+              // Newest first: the last row is the first print; every row above it is a reprint.
+              { header: "Ticket", cell: (l) => (j && l.id !== j.qrPrintLogs[j.qrPrintLogs.length - 1].id ? `${j.number} · Reprint` : j?.number) },
               { header: "Printed", cell: (l) => `${fmtDateTime(l.printedAt)}${l.copies > 1 ? ` (${l.copies} copies)` : ""}` },
               { header: "Printed by", cell: (l) => l.by ?? "—" },
             ]}
