@@ -184,7 +184,11 @@ function Shell({ children }: { children: ReactNode }) {
           >
             <Icon name="menu" />
           </button>
-          <span className="text-base font-bold text-navy">BMERC</span>
+          <span className="flex items-center gap-2 text-base font-bold text-navy">
+            {/* eslint-disable-next-line @next/next/no-img-element -- a 4 KB static mark, nothing to optimise */}
+            <img src="/brand-mark.png" alt="" width={28} height={28} className="h-7 w-7 rounded-md" />
+            BMERC
+          </span>
           <RoleBadge k={rk} className="hidden sm:inline-flex" />
         </div>
         <div className="flex items-center gap-4">

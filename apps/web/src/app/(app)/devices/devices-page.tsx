@@ -41,7 +41,7 @@ export function DevicesPage() {
             setSerial(text.trim());
           }}
         >
-          <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Scan or type the serial of a miner or a board" aria-label="Serial number" autoFocus />
+          <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Serial from the sticker, e.g. JYZZB3BBCJABG0123" aria-label="Serial number" autoFocus />
           <Button type="submit" disabled={text.trim().length < 2}>
             Search
           </Button>

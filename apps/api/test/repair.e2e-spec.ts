@@ -95,6 +95,9 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     expect(r.body.number).toMatch(/^TK-\d{4}-\d{4,}$/);
     const again = await receive(ADMIN, `T-${tag}-1`).expect(409);
     expect(again.body.code).toBe('DEVICE_IN_REPAIR');
+    // Small letters and spaces around it are the same serial: the device is found, not received twice.
+    const lower = await receive(ADMIN, `  t-${tag}-1 `).expect(409);
+    expect(lower.body.code).toBe('DEVICE_IN_REPAIR');
   });
 
   it('follows the board order and records each step', async () => {
