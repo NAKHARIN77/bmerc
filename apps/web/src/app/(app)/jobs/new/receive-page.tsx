@@ -185,8 +185,20 @@ function ReceiveForm({ customers, sites }: { customers: CustomerRow[]; sites: Si
               </>
             )}
           </Field>
-          <Field label="Serial number" error={fields.serialNo}>
-            {(id) => <Input id={id} name="serialNo" placeholder="Scan or type the serial" required autoComplete="off" value={serial} onChange={(e) => setSerial(e.target.value)} />}
+          <Field label="Serial number" error={fields.serialNo} hint={`From the sticker on the ${kind === "miner" ? "side of the miner" : "part"}. Scan the barcode or type it exactly`}>
+            {(id) => (
+              <Input
+                id={id}
+                name="serialNo"
+                placeholder="e.g. JYZZB3BBCJABG0123"
+                required
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                value={serial}
+                onChange={(e) => setSerial(e.target.value.toUpperCase())}
+              />
+            )}
           </Field>
           <Field label="Hashrate (TH/s, optional)" error={fields.hashrateTh}>
             {(id) => <Input id={id} name="hashrateTh" type="number" min={0} step="0.01" inputMode="decimal" />}

@@ -25,7 +25,8 @@ const ReceiveBody = z.object({
   kind: z.enum(DeviceKind),
   model: text(120).min(2),
   minerModelId: z.uuid().nullable().optional(), // picked from the miner model list; model is then its name
-  serialNo: text(120).min(1),
+  // Stored in capitals, so "abc123" and "ABC123" are one device.
+  serialNo: text(120).min(1).toUpperCase(),
   hashrateTh: z.number().min(0).max(100_000).nullable().optional(),
   reportedFault: text(2000).min(3),
   priority: z.enum(JobPriority).default('normal'),
@@ -108,8 +109,9 @@ export class JobActionsController {
       const assigneeName = b.assigneeId ? await this.assertAssignee(tx, me, b.assigneeId, b.siteId) : null;
 
       // One device per serial and kind. A device sent in again keeps its history and QR code.
-      let device = await tx.device.findUnique({
-        where: { companyId_kind_serialNo: { companyId, kind: b.kind, serialNo: b.serialNo } },
+      // Case is ignored, so a device saved before serials were capitalised is still found.
+      let device = await tx.device.findFirst({
+        where: { companyId, kind: b.kind, serialNo: { equals: b.serialNo, mode: 'insensitive' } },
         select: { id: true },
       });
       if (device) {
