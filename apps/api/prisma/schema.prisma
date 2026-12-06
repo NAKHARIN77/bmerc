@@ -337,9 +337,10 @@ model Customer {
   postalCode   String? @map("postal_code")
   createdAt   DateTime @default(now()) @map("created_at")
 
-  company Company  @relation(fields: [companyId], references: [id])
+  company Company       @relation(fields: [companyId], references: [id])
   devices Device[]
   jobs    Job[]
+  orders  RepairOrder[]
 
   @@index([companyId])
   @@map("customers")
@@ -366,6 +367,7 @@ model Site {
   userLinks      UserSite[]
 
   partRequests PartRequest[]
+  orders       RepairOrder[]
 
   @@index([companyId])
   @@map("sites")
@@ -436,9 +438,38 @@ model Device {
   @@map("devices")
 }
 
+// What a customer sends in at one time: one order holds one or more items, and each item is a Job (one device,
+// one technician, its own QC and QR label). The repair invoice and the return to the customer belong to the
+// order (2026-12-06). Its state (in progress, ready to return, returned) is read from its items, not stored.
+model RepairOrder {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  number      String // RO-2026-0042, sequential per company via counters (key order:2026)
+  customerId  String   @map("customer_id") @db.Uuid
+  siteId      String   @map("site_id") @db.Uuid
+  note        String? // what the customer said about the whole lot, e.g. "pick up on Friday"
+  receivedAt  DateTime @default(now()) @map("received_at")
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  customer Customer     @relation(fields: [customerId], references: [id])
+  site     Site         @relation(fields: [siteId], references: [id])
+  jobs     Job[]
+  // A voided invoice stays on record; a new one can then be issued. At most one not-void invoice per order
+  // (partial unique index job_invoices_one_live_per_order in the migration).
+  invoices JobInvoice[]
+
+  @@unique([companyId, number])
+  @@index([companyId, customerId])
+  @@index([companyId, siteId])
+  @@map("repair_orders")
+}
+
 model Job {
   id                 String      @id @default(uuid()) @db.Uuid
   companyId          String      @map("company_id") @db.Uuid
+  orderId            String      @map("order_id") @db.Uuid // the order this item came in with
   number             String // TK-2026-0113, sequential per company via counters
   deviceId           String      @map("device_id") @db.Uuid
   customerId         String      @map("customer_id") @db.Uuid
@@ -459,6 +490,7 @@ model Job {
   updatedAt          DateTime    @updatedAt @map("updated_at")
 
   company     Company         @relation(fields: [companyId], references: [id])
+  order       RepairOrder     @relation(fields: [orderId], references: [id])
   device      Device          @relation(fields: [deviceId], references: [id])
   customer    Customer        @relation(fields: [customerId], references: [id])
   site        Site            @relation(fields: [siteId], references: [id])
@@ -469,9 +501,8 @@ model Job {
   qrPrintLogs QrPrintLog[]
   tests       JobTest[]
   movements   StockMovement[]
-  // A voided invoice stays on record; a new one can then be issued. At most one not-void invoice per job
-  // (partial unique index job_invoices_one_live_per_job in the migration).
-  invoices    JobInvoice[]
+  // Invoice lines that bill this item. The invoice itself belongs to the order.
+  invoiceLines JobInvoiceLine[]
 
   partRequests PartRequest[]
   chipMaps     JobChipMap[]
@@ -479,6 +510,7 @@ model Job {
 
   @@unique([companyId, number])
   @@index([companyId, status])
+  @@index([orderId])
   @@map("jobs")
 }
 
@@ -514,7 +546,7 @@ enum PaymentStatus {
 model JobInvoice {
   id            String           @id @default(uuid()) @db.Uuid
   companyId     String           @map("company_id") @db.Uuid
-  jobId         String           @map("job_id") @db.Uuid
+  orderId       String           @map("order_id") @db.Uuid
   number        String // RI-2026-0042, sequential per company via counters (key rinv:2026)
   currency      String // copied from the company when the invoice is created
   taxRateBps    Int              @default(0) @map("tax_rate_bps") // copied from the company
@@ -530,12 +562,13 @@ model JobInvoice {
   createdAt     DateTime         @default(now()) @map("created_at")
   updatedAt     DateTime         @updatedAt @map("updated_at")
 
-  job      Job              @relation(fields: [jobId], references: [id])
+  order    RepairOrder      @relation(fields: [orderId], references: [id])
   lines    JobInvoiceLine[]
   payments JobPayment[]
 
   @@unique([companyId, number])
   @@index([companyId, status])
+  @@index([orderId])
   @@map("job_invoices")
 }
 
@@ -548,10 +581,12 @@ model JobInvoiceLine {
   qty            Decimal            @default(1) @db.Decimal(10, 2)
   unitPriceCents Int                @map("unit_price_cents")
   amountCents    Int                @map("amount_cents")
+  jobId          String?            @map("job_id") @db.Uuid // the item in the order this line is for; null = the whole order
   jobPartId      String?            @map("job_part_id") @db.Uuid // set when the line bills a part used in the job
   sortOrder      Int                @default(0) @map("sort_order")
 
   invoice JobInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  job     Job?       @relation(fields: [jobId], references: [id], onDelete: SetNull)
 
   @@index([invoiceId])
   @@map("job_invoice_lines")

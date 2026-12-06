@@ -51,8 +51,8 @@ export function SiteCustomers({ siteId }: { siteId: string }) {
               <ButtonLink href={`/customers/${c.id}`} variant="secondary" className="h-9">
                 Customer detail
               </ButtonLink>
-              <ButtonLink href={`/jobs/new?customer=${c.id}&site=${siteId}`} className="h-9">
-                + Receive device
+              <ButtonLink href={`/orders/new?customer=${c.id}&site=${siteId}`} className="h-9">
+                + New order
               </ButtonLink>
             </div>
           </div>
@@ -70,7 +70,7 @@ export function SiteCustomers({ siteId }: { siteId: string }) {
               rowKey={(j) => j.id}
               onRowClick={(j) => router.push(`/jobs/${j.id}`)}
               columns={[
-                { header: "Ticket", className: "whitespace-nowrap", cell: (j) => <CellLink href={`/jobs/${j.id}`}>{j.number}</CellLink> },
+                { header: "Job", className: "whitespace-nowrap", cell: (j) => <CellLink href={`/jobs/${j.id}`}>{j.number}</CellLink> },
                 { header: "Item", cell: (j) => DEVICE_KIND_LABEL[j.device.kind] },
                 { header: "Model", className: "min-w-[150px]", cell: (j) => j.device.model },
                 { header: "Serial", cell: (j) => j.device.serialNo },

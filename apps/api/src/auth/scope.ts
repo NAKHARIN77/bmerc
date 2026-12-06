@@ -45,5 +45,13 @@ export function jobScope(user: AuthUser): Prisma.JobWhereInput {
   return { siteId: { in: user.siteIds } };
 }
 
+/**
+ * Orders are seen by site: whoever may see the site sees what customers sent there. The items inside an order
+ * still follow jobScope, so a head technician opens only their own team's items.
+ */
+export function orderScope(user: AuthUser): Prisma.RepairOrderWhereInput {
+  return user.siteIds === null ? {} : { siteId: { in: user.siteIds } };
+}
+
 /** True when the user may see this site at all. */
 export const canSeeSite = (user: AuthUser, siteId: string) => user.siteIds === null || user.siteIds.includes(siteId);

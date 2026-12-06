@@ -16,7 +16,7 @@ const JobsQuery = PageQuery.extend({
   status: z.enum(JobStatus).optional(),
   siteId: z.uuid().optional(),
   assigneeId: z.uuid().optional(),
-  q: z.string().trim().max(100).optional(), // job number, serial or customer name
+  q: z.string().trim().max(100).optional(), // job number, order number, serial or customer name
   customerId: z.uuid().optional(),
   open: z.enum(['true']).optional(), // not yet passed QC
   active: z.enum(['true']).optional(), // not yet returned to the customer (the bench board)
@@ -28,7 +28,7 @@ const AssigneesQuery = z.object({ siteId: z.uuid() });
 const DONE: JobStatus[] = ['qc_passed', 'dispatched'];
 
 const listSelect = {
-  id: true, number: true, status: true, priority: true, workType: true, creditsCharged: true, reportedFault: true, workNote: true, receivedAt: true, updatedAt: true,
+  id: true, number: true, order: { select: { id: true, number: true } }, status: true, priority: true, workType: true, creditsCharged: true, reportedFault: true, workNote: true, receivedAt: true, updatedAt: true,
   device: { select: { id: true, kind: true, model: true, serialNo: true, qrCode: true } },
   customer: { select: { id: true, name: true } },
   site: { select: { id: true, name: true } },
@@ -62,6 +62,7 @@ export class JobsController {
           ? {
               OR: [
                 { number: { contains: q.q, mode: 'insensitive' as const } },
+                { order: { number: { contains: q.q, mode: 'insensitive' as const } } },
                 { device: { serialNo: { contains: q.q, mode: 'insensitive' as const } } },
                 { customer: { name: { contains: q.q, mode: 'insensitive' as const } } },
               ],
@@ -175,8 +176,13 @@ export class JobsController {
         components: { select: { id: true, component: true, serialNo: true, replacementSerialNo: true, workDone: true, result: true } },
         tests: { select: { id: true, testedOn: true, testedById: true, workDone: true, results: true, passed: true, createdAt: true }, orderBy: { createdAt: 'desc' } },
         qrPrintLogs: { select: { id: true, printedBy: true, copies: true, printedAt: true }, orderBy: { id: 'desc' } },
-        // The current invoice; a voided one stays on record but no longer counts, so a new one can be issued.
-        invoices: { where: { status: { not: 'void' } }, take: 1, select: { id: true, number: true, status: true, currency: true, totalCents: true, paidCents: true } },
+        // The order this item came in with, and the order's current invoice (a voided one no longer counts).
+        order: {
+          select: {
+            id: true, number: true, _count: { select: { jobs: true } },
+            invoices: { where: { status: { not: 'void' } }, take: 1, select: { id: true, number: true, status: true, currency: true, totalCents: true, paidCents: true } },
+          },
+        },
         chipMaps: { select: { id: true, label: true, boardSerialNo: true, taasDesignId: true, designVersion: true, designName: true, layout: true, chipStatus: true, note: true, updatedAt: true }, orderBy: { createdAt: 'asc' } },
       },
     });
@@ -185,7 +191,8 @@ export class JobsController {
     const actors = new Map(
       (await this.db.raw.user.findMany({ where: { id: { in: actorIds }, companyId: me.companyId! }, select: { id: true, fullName: true } })).map((u) => [u.id, u.fullName]),
     );
-    const { assigneeId, siteId, invoices, ...rest } = job;
+    const { assigneeId, siteId, order, ...rest } = job;
+    const bill = me.role === 'company_admin' || me.role === 'site_manager';
     // The shipping address is for the staff who send devices back, not the bench or the stock room.
     if (me.role === 'technician' || me.role === 'stock_keeper') {
       Object.assign(rest.customer, { addressLine1: null, addressLine2: null, city: null, province: null, postalCode: null });
@@ -196,11 +203,13 @@ export class JobsController {
     return {
       ...rest,
       workEvidence,
-      invoice: invoices[0] ?? null,
+      order: { id: order.id, number: order.number, items: order._count.jobs },
+      // The invoice covers the whole order, so only the people who bill see its amounts.
+      invoice: bill ? (order.invoices[0] ?? null) : null,
       events: job.events.map((e) => ({ ...e, id: e.id.toString(), by: e.actorId ? (actors.get(e.actorId) ?? null) : null })),
       tests: job.tests.map(({ testedById, ...t }) => ({ ...t, testedBy: actors.get(testedById) ?? null })),
       qrPrintLogs: job.qrPrintLogs.map(({ printedBy, ...l }) => ({ ...l, id: l.id.toString(), by: actors.get(printedBy) ?? null })),
-      can: { ...allowedActions(me, { status: job.status, assigneeId, siteId }), bill: me.role === 'company_admin' || me.role === 'site_manager' },
+      can: { ...allowedActions(me, { status: job.status, assigneeId, siteId }), bill },
     };
   }
 }

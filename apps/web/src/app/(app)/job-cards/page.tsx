@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { JobCardsPage } from "./job-cards-page";
 
-export const metadata: Metadata = { title: "Technician job cards" };
+export const metadata: Metadata = { title: "Jobs by technician" };
 
 // Content waits for the signed-in user (loaded in the browser), so it cannot be instant. See (app)/layout.tsx.
 export const instant = false;

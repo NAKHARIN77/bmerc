@@ -186,7 +186,7 @@ function MoveForm({ mode, parts, reloadParts, sites, partParam, siteParam }: {
             {(id) => <Input id={id} name="qty" type="number" min={mode === "adjust" ? 0 : 1} defaultValue={mode === "adjust" ? have : 1} key={`${partId}:${siteId}:${have}`} required />}
           </Field>
           {mode === "out" && (
-            <Field label="Job ticket" hint="Parts used in a job show on the job and in the device history">
+            <Field label="Job" hint="Parts used in a job show on the job and in the device history">
               {(id) => (
                 <Select id={id} value={jobId} onChange={(e) => setJobId(e.target.value)}>
                   <option value="">No job (write-off, give a reason)</option>

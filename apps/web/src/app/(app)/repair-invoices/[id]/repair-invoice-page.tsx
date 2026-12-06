@@ -8,9 +8,9 @@ import { useSession } from "@/lib/session";
 import { fmtDate } from "@/lib/format";
 import type { RepairInvoice } from "@/lib/types";
 import { NoAccess } from "@/components/app-shell";
+import { money } from "@/components/order-bits";
 import { Alert, Button, ButtonLink, Card, Chip, ErrorState, Field, Input, Loading, PageHeader, Select, Table } from "@/components/ui";
 
-const money = (cents: number, currency: string) => new Intl.NumberFormat("en-US", { style: "currency", currency }).format(cents / 100);
 const METHOD = { bank_transfer: "Bank transfer", cash: "Cash", other: "Other" } as const;
 const STATUS = {
   unpaid: <Chip tone="warn">Unpaid</Chip>,
@@ -20,7 +20,7 @@ const STATUS = {
 } as const;
 const PRINT_CSS = `@media print { aside, header, .no-print { display: none !important; } main { margin: 0 !important; padding: 0 !important; } }`;
 
-/** Repair invoice: printable for the customer, with payments received and their balance. */
+/** Repair invoice for one order: printable for the customer, with payments received and their balance. */
 export function RepairInvoicePage() {
   const { id } = useParams<{ id: string }>();
   const { can } = useSession();
@@ -39,6 +39,11 @@ export function RepairInvoicePage() {
   const balance = i.totalCents - i.paidCents;
   const amount = typed ?? (balance / 100).toFixed(2);
   const tax = `${(i.taxRateBps / 100).toFixed(i.taxRateBps % 100 ? 2 : 0)}%`;
+  // Lines under the item they are for, in the order's item order; charges for the whole order last.
+  const groups = [
+    ...i.items.map((it, n) => ({ key: it.id, title: `${n + 1}. ${it.device.model}`, detail: `Serial ${it.device.serialNo} · Job ${it.number}`, lines: i.lines.filter((l) => l.jobId === it.id) })),
+    { key: "order", title: i.items.length > 1 ? "Whole order" : "Other charges", detail: "", lines: i.lines.filter((l) => !l.jobId || !i.items.some((it) => it.id === l.jobId)) },
+  ].filter((g) => g.lines.length > 0);
 
   async function run(key: string, fn: () => Promise<unknown>) {
     setBusy(key);
@@ -60,15 +65,15 @@ export function RepairInvoicePage() {
       <style>{PRINT_CSS}</style>
       <PageHeader
         title={`Invoice ${i.number}`}
-        subtitle={`Job ${i.job.number} · ${i.job.customer.name}`}
+        subtitle={`Order ${i.order.number} · ${i.order.customer.name}`}
         actions={
           <span className="no-print flex flex-wrap gap-2.5">
-            <ButtonLink href={`/jobs/${i.job.id}`} variant="secondary">
-              Back to job
+            <ButtonLink href={`/orders/${i.order.id}`} variant="secondary">
+              Back to order
             </ButtonLink>
-            {i.status === "unpaid" && (
-              <ButtonLink href={`/jobs/${i.job.id}/invoice`} variant="secondary">
-                Edit
+            {i.status !== "void" && (
+              <ButtonLink href={`/orders/${i.order.id}/invoice`} variant="secondary">
+                Edit lines
               </ButtonLink>
             )}
             <Button onClick={() => window.print()}>Print</Button>
@@ -93,32 +98,49 @@ export function RepairInvoicePage() {
         <div className="mt-5 grid gap-4 text-sm sm:grid-cols-2">
           <div>
             <div className="text-xs font-medium text-muted">Bill to</div>
-            <b>{i.job.customer.name}</b>
-            {i.job.customer.contactName && <div>{i.job.customer.contactName}</div>}
-            {i.job.customer.email && <div>{i.job.customer.email}</div>}
-            {i.job.customer.phone && <div>{i.job.customer.phone}</div>}
+            <b>{i.order.customer.name}</b>
+            {i.order.customer.contactName && <div>{i.order.customer.contactName}</div>}
+            {i.order.customer.email && <div>{i.order.customer.email}</div>}
+            {i.order.customer.phone && <div>{i.order.customer.phone}</div>}
           </div>
           <div>
-            <div className="text-xs font-medium text-muted">Repair</div>
+            <div className="text-xs font-medium text-muted">Repair order</div>
             <div>
-              Job {i.job.number} · {i.job.device.model}
+              Order {i.order.number} · {i.items.length} {i.items.length === 1 ? "item" : "items"}
             </div>
-            <div>Serial {i.job.device.serialNo}</div>
-            <div>Site {i.job.site.name}</div>
+            <div>Received {fmtDate(i.order.receivedAt)}</div>
+            <div>Site {i.order.site.name}</div>
           </div>
         </div>
-        <div className="mt-5">
-          <Table
-            variant="table"
-            rows={i.lines}
-            rowKey={(l) => l.id}
-            columns={[
-              { header: "Description", cell: (l) => l.description },
-              { header: "Qty", cell: (l) => l.qty },
-              { header: "Unit price", cell: (l) => money(l.unitPriceCents, i.currency) },
-              { header: "Amount", className: "text-right", cell: (l) => money(l.amountCents, i.currency) },
-            ]}
-          />
+        <div className="mt-5 overflow-x-auto">
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-line text-left text-xs font-medium text-muted">
+                <th className="py-2 pr-3 font-medium">Description</th>
+                <th className="py-2 pr-3 font-medium">Qty</th>
+                <th className="py-2 pr-3 font-medium">Unit price</th>
+                <th className="py-2 text-right font-medium">Amount</th>
+              </tr>
+            </thead>
+            {groups.map((g) => (
+              <tbody key={g.key}>
+                <tr>
+                  <th colSpan={4} scope="rowgroup" className="pb-1 pt-4 text-left text-[13px] font-semibold text-navy">
+                    {g.title}
+                    {g.detail && <span className="ml-2 font-normal text-muted">{g.detail}</span>}
+                  </th>
+                </tr>
+                {g.lines.map((l) => (
+                  <tr key={l.id} className="border-b border-soft">
+                    <td className="py-2 pr-3">{l.description}</td>
+                    <td className="py-2 pr-3">{l.qty}</td>
+                    <td className="whitespace-nowrap py-2 pr-3">{money(l.unitPriceCents, i.currency)}</td>
+                    <td className="whitespace-nowrap py-2 text-right">{money(l.amountCents, i.currency)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            ))}
+          </table>
         </div>
         <div className="ml-auto mt-4 max-w-[320px] space-y-1 text-sm">
           <div className="flex justify-between">

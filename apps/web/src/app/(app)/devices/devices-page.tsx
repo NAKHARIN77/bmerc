@@ -29,7 +29,7 @@ export function DevicesPage() {
         subtitle="Look up every job by the serial of a miner or a single board. Boards repaired inside a miner show up too"
         actions={
           <>
-            {can("company_admin", "site_manager", "head_technician") && <ButtonLink href="/jobs/new">Receive new device</ButtonLink>}
+            {can("company_admin", "site_manager", "head_technician") && <ButtonLink href="/orders/new">+ New order</ButtonLink>}
           </>
         }
       />
@@ -73,7 +73,7 @@ export function DevicesPage() {
             onRowClick={(j) => router.push(`/jobs/${j.id}`)}
             empty="No device or board with this serial has been repaired here"
             columns={[
-              { header: "Work Order", className: "whitespace-nowrap", cell: (j) => <CellLink href={`/jobs/${j.id}`}>{j.number}</CellLink> },
+              { header: "Job", className: "whitespace-nowrap", cell: (j) => <CellLink href={`/jobs/${j.id}`}>{j.number}</CellLink> },
               { header: "Date", className: "whitespace-nowrap", cell: (j) => fmtDate(j.receivedAt) },
               { header: "Fault", cell: (j) => j.reportedFault ?? "—" },
               { header: "Parts used", cell: (j) => (j.parts.length ? j.parts.map((p) => `${p.part.name} x${p.qty}`).join(", ") : "—") },

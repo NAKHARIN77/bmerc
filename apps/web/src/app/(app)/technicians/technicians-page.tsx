@@ -24,7 +24,7 @@ export function TechniciansPage() {
         actions={
           <>
             <ButtonLink href="/job-cards" variant="secondary">
-              Technician job cards
+              Jobs by technician
             </ButtonLink>
             {can("company_admin") && <ButtonLink href="/users/new">+ Add technician</ButtonLink>}
           </>

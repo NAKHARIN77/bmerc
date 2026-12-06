@@ -5,32 +5,23 @@ import { DbService } from '../db/db.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { conflict, forbidden, notFound, parse } from '../common/http.js';
 import { uuid } from '../common/paging.js';
-import { limitsFor, monthStart } from '../common/limits.js';
+import { limitsFor } from '../common/limits.js';
 import { CurrentUser, Roles } from '../auth/decorators.js';
-import { COMPANY_ROLES, TEAM_ROLES, type AuthUser } from '../auth/auth-user.js';
+import { COMPANY_ROLES, type AuthUser } from '../auth/auth-user.js';
 import { jobScope } from '../auth/scope.js';
-import { DeviceKind, JobPriority, JobStatus, ComponentResult, WorkType } from '../generated/prisma/enums.js';
+import { JobStatus, ComponentResult, WorkType } from '../generated/prisma/enums.js';
 import { REPEAT_DAYS, creditsFor } from '../common/credits.js';
 import type { TenantTx } from '../prisma/tenant.js';
 import { moveStock } from '../stock/ledger.js';
 import { canAssign, canDispatch, canReceive, canUseParts, canWork } from './permissions.js';
-import { canMove, jobNumber, newQrCode } from './workflow.js';
+import { canMove, newQrCode } from './workflow.js';
+import { ItemBody, assertAssignee, assertCanReceive, intakeContext, openOrder, receiveItem } from './intake.js';
 import { workTypeOf } from './work-type.js';
 
 const text = (max: number) => z.string().trim().max(max);
 
-const ReceiveBody = z.object({
-  customerId: z.uuid(),
-  siteId: z.uuid(),
-  kind: z.enum(DeviceKind),
-  model: text(120).min(2),
-  minerModelId: z.uuid().nullable().optional(), // picked from the miner model list; model is then its name
-  serialNo: text(120).min(1),
-  hashrateTh: z.number().min(0).max(100_000).nullable().optional(),
-  reportedFault: text(2000).min(3),
-  priority: z.enum(JobPriority).default('normal'),
-  assigneeId: z.uuid().nullable().optional(),
-});
+// One device with its customer and site: the old single-device intake. It opens an order with one item.
+const ReceiveBody = ItemBody.extend({ customerId: z.uuid(), siteId: z.uuid() });
 const AssignBody = z.object({ assigneeId: z.uuid().nullable() });
 const TransitionBody = z.object({ to: z.enum(JobStatus), note: text(2000).optional(), reason: text(2000).optional() });
 const NoteBody = z.object({ workNote: text(4000).nullable() });
@@ -67,77 +58,22 @@ export class JobActionsController {
     private readonly audit: AuditService,
   ) {}
 
-  /** Receive a device at a site and open its job (Receive Work Order). */
+  /**
+   * Receive one device at a site. It comes in as an order with one item; POST /orders takes several items at once.
+   */
   @Roles('company_admin', 'site_manager', 'head_technician')
   @Post()
   async receive(@CurrentUser() me: AuthUser, @Body() body: unknown, @Req() req: Request) {
-    const b = parse(ReceiveBody, body);
-    if (!canReceive(me, b.siteId)) throw forbidden('You cannot receive devices at this site');
-    const companyId = me.companyId!;
-
-    const { maxJobsPerMonth } = await limitsFor(this.db.raw, companyId);
-    const company = await this.db.raw.company.findUniqueOrThrow({ where: { id: companyId }, select: { timezone: true } });
-    // A model picked from the list wins; a typed name that matches the list is linked too.
-    const listed = b.minerModelId
-      ? await this.db.tenant(me).minerModel.findUnique({ where: { id: b.minerModelId }, select: { id: true, name: true } })
-      : await this.db.tenant(me).minerModel.findFirst({
-          where: { name: { equals: b.model, mode: 'insensitive' } },
-          select: { id: true, name: true },
-          orderBy: { companyId: { sort: 'asc', nulls: 'last' } }, // the company's own model first
-        });
-    if (b.minerModelId && !listed) throw notFound('Miner model');
-    const model = listed?.name ?? b.model;
-    const minerModelId = listed?.id ?? null;
-    const year = Number(new Intl.DateTimeFormat('en', { timeZone: company.timezone, year: 'numeric' }).format(new Date()));
-
+    const { customerId, siteId, ...item } = parse(ReceiveBody, body);
+    if (!canReceive(me, siteId)) throw forbidden('You cannot receive devices at this site');
+    const ctx = await intakeContext(this.db, me.companyId!);
     const job = await this.db.tenantTx(me, async (tx) => {
-      const [site, customer] = await Promise.all([
-        tx.site.findUnique({ where: { id: b.siteId }, select: { status: true } }),
-        tx.customer.findUnique({ where: { id: b.customerId }, select: { id: true } }),
-      ]);
-      if (!site) throw notFound('Site');
-      if (site.status === 'inactive') throw conflict('SITE_INACTIVE', 'This site is inactive. Pick another site');
-      if (!customer) throw notFound('Customer');
-      // Credits are taken when a job passes QC; when this month's credits are used up, no new devices come in.
-      if (maxJobsPerMonth !== null) {
-        const used = (await tx.job.aggregate({ where: { chargedAt: { gte: monthStart() } }, _sum: { creditsCharged: true } }))._sum.creditsCharged ?? 0;
-        if (used >= maxJobsPerMonth) {
-          throw conflict('QUOTA_CREDITS', `This month's ${maxJobsPerMonth} credits are used up. Upgrade the plan to receive more devices`, { limit: maxJobsPerMonth, used });
-        }
-      }
-      const assigneeName = b.assigneeId ? await this.assertAssignee(tx, me, b.assigneeId, b.siteId) : null;
-
-      // One device per serial and kind. A device sent in again keeps its history and QR code.
-      let device = await tx.device.findUnique({
-        where: { companyId_kind_serialNo: { companyId, kind: b.kind, serialNo: b.serialNo } },
-        select: { id: true },
-      });
-      if (device) {
-        const open = await tx.job.findFirst({ where: { deviceId: device.id, status: { not: 'dispatched' } }, select: { number: true } });
-        if (open) throw conflict('DEVICE_IN_REPAIR', `This device is already in job ${open.number}`, { number: open.number });
-        await tx.device.update({ where: { id: device.id }, data: { customerId: b.customerId, model, minerModelId, ...(b.hashrateTh != null ? { hashrateTh: b.hashrateTh } : {}) } });
-      } else {
-        device = await tx.device.create({
-          data: { companyId, customerId: b.customerId, kind: b.kind, model, minerModelId, serialNo: b.serialNo, hashrateTh: b.hashrateTh ?? null },
-          select: { id: true },
-        });
-      }
-
-      const [{ value }] = await tx.$queryRaw<Array<{ value: number }>>`
-        INSERT INTO counters (company_id, key, value) VALUES (${companyId}::uuid, ${`job:${year}`}, 1)
-        ON CONFLICT (company_id, key) DO UPDATE SET value = counters.value + 1
-        RETURNING value`;
-      const created = await tx.job.create({
-        data: {
-          companyId, number: jobNumber(year, value), deviceId: device.id, customerId: b.customerId, siteId: b.siteId,
-          assigneeId: b.assigneeId ?? null, priority: b.priority, reportedFault: b.reportedFault, // work type: decided at QC
-        },
-        select: { id: true, number: true },
-      });
-      await tx.jobEvent.create({ data: { companyId, jobId: created.id, fromStatus: null, toStatus: 'todo', actorId: me.id, note: assigneeName ? `Device received, assigned to ${assigneeName}` : 'Device received' } });
-      return created;
+      await assertCanReceive(tx, ctx, { siteId, customerId });
+      const order = await openOrder(tx, me, ctx, { customerId, siteId });
+      const created = await receiveItem(tx, this.db, me, ctx, order, item);
+      return { ...created, orderId: order.id, orderNumber: order.number };
     });
-    await this.audit.log({ companyId, actorUserId: me.id, action: 'job.created', entityType: 'job', entityId: job.id, after: { number: job.number, ...b }, ip: req.ip });
+    await this.audit.log({ companyId: ctx.companyId, actorUserId: me.id, action: 'job.created', entityType: 'job', entityId: job.id, after: { number: job.number, order: job.orderNumber, customerId, siteId, ...item }, ip: req.ip });
     return job;
   }
 
@@ -150,7 +86,7 @@ export class JobActionsController {
       if (!canAssign(me, job)) throw conflict('JOB_CLOSED', 'This job is closed');
       if (assigneeId === job.assigneeId) return { job, name: null };
       let name: string | null = null;
-      if (assigneeId) name = await this.assertAssignee(tx, me, assigneeId, job.siteId);
+      if (assigneeId) name = await assertAssignee(tx, this.db, me, assigneeId, job.siteId);
       else if (job.status !== 'todo') throw conflict('ASSIGNEE_REQUIRED', 'A job in progress must stay assigned. Reassign it instead');
       await tx.job.update({ where: { id: job.id }, data: { assigneeId } });
       await tx.jobEvent.create({
@@ -316,7 +252,7 @@ export class JobActionsController {
         throw conflict('BAD_TRANSITION', 'Only a job in repair or waiting for parts can be tested');
       }
       const testedById = b.testedById ?? me.id;
-      if (testedById !== me.id) await this.assertAssignee(tx, me, testedById, job.siteId);
+      if (testedById !== me.id) await assertAssignee(tx, this.db, me, testedById, job.siteId);
       await tx.jobTest.create({
         data: { companyId: me.companyId!, jobId: job.id, testedOn: new Date(b.testedOn), testedById, workDone: b.workDone || null, results: b.results, passed },
       });
@@ -382,18 +318,6 @@ export class JobActionsController {
     const { workType } = await workTypeOf(tx, job.id);
     const before = await tx.job.aggregate({ where: { deviceId: job.deviceId, id: { not: job.id }, chargedAt: { gte: since } }, _sum: { creditsCharged: true } });
     return { workType, creditsCharged: creditsFor(weights[workType], before._sum.creditsCharged ?? 0), chargedAt: now };
-  }
-
-  /** Assignee must be an active technician in a team at the job's site; a head technician picks only from their team. */
-  private async assertAssignee(tx: TenantTx, me: AuthUser, userId: string, siteId: string) {
-    const u = await this.db.raw.user.findFirst({
-      where: { id: userId, companyId: me.companyId!, isActive: true, role: { in: TEAM_ROLES } },
-      select: { fullName: true, teamId: true },
-    });
-    const team = u?.teamId ? await tx.team.findUnique({ where: { id: u.teamId }, select: { id: true, siteId: true } }) : null;
-    if (!u || !team || team.siteId !== siteId) throw conflict('BAD_ASSIGNEE', 'Pick a technician from a team at this site');
-    if (me.role === 'head_technician' && team.id !== me.teamId) throw forbidden('You can only assign technicians in your own team');
-    return u.fullName;
   }
 
   /** The device gets its QR code at its first QC pass and keeps it for later jobs. */

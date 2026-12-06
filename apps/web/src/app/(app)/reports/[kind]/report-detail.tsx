@@ -78,7 +78,7 @@ export function ReportDetail() {
                 rowKey={(r) => r.number}
                 empty="No job was returned to a customer in this period"
                 columns={[
-                  { header: "Ticket", cell: (r) => r.number },
+                  { header: "Job", cell: (r) => r.number },
                   { header: "Model", cell: (r) => r.model },
                   { header: "Site", cell: (r) => r.site },
                   { header: "Received", cell: (r) => fmtDate(r.receivedAt) },

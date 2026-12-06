@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useApi } from "@/lib/use-api";
 import { qs, useDebounced } from "@/lib/use-debounced";
 import { useSession } from "@/lib/session";
+import { JobViews } from "@/components/job-views";
 import type { JobRow, JobSummary, Page, Site } from "@/lib/types";
 import { NoAccess } from "@/components/app-shell";
 import { StatusChip } from "@/components/chips";
@@ -39,20 +40,21 @@ export function JobsPage() {
   const subtitle = can("head_technician", "technician")
     ? "Jobs at your team's site that nobody has taken yet, or that someone in your team holds"
     : me.siteIds === null
-      ? "Active hardware in repair across all sites"
-      : "Active hardware in repair at your sites";
+      ? "Every item being repaired, at all sites. One job is one item in an order."
+      : "Every item being repaired at your sites. One job is one item in an order.";
 
   return (
     <>
       <PageHeader
         title="Jobs"
         subtitle={subtitle}
-        actions={can("company_admin", "site_manager", "head_technician") ? <ButtonLink href="/jobs/new">+ New ticket</ButtonLink> : undefined}
+        actions={can("company_admin", "site_manager", "head_technician") ? <ButtonLink href="/orders/new">+ New order</ButtonLink> : undefined}
       />
+      <JobViews />
       <KpiRow>
-        <Kpi label="All jobs" value={s?.total ?? "—"} caption="Active and historic" />
-        <Kpi label="In repair" value={s?.byStatus.in_repair ?? "—"} caption="Active bench diagnostics" tone="info" />
-        <Kpi label="Waiting & intake" value={s ? s.byStatus.todo + s.byStatus.waiting_parts : "—"} caption="Pending triage" tone="warn" />
+        <Kpi label="All jobs" value={s?.total ?? "—"} caption="Open and finished" />
+        <Kpi label="In repair" value={s?.byStatus.in_repair ?? "—"} caption="A technician is working on it now" tone="info" />
+        <Kpi label="Not moving" value={s ? s.byStatus.todo + s.byStatus.waiting_parts : "—"} caption="Not started, or waiting for parts" tone="warn" />
       </KpiRow>
 
       <SearchBar
@@ -61,7 +63,7 @@ export function JobsPage() {
           setQ(v);
           setPage(1);
         }}
-        placeholder="Search ticket, serial or customer"
+        placeholder="Search job number, order, serial or customer"
       >
         {manySites && (
           <div className="w-full sm:w-[180px]">
@@ -106,7 +108,7 @@ export function JobsPage() {
             empty={search || status !== "all" || siteId ? "No jobs match these filters" : "No jobs yet"}
             columns={[
               {
-                header: "Ticket",
+                header: "Job",
                 className: "whitespace-nowrap",
                 cell: (j) => <CellLink href={`/jobs/${j.id}`}>{j.number}</CellLink>,
               },
@@ -119,6 +121,11 @@ export function JobsPage() {
                 header: "Customer",
                 className: "min-w-[140px]",
                 cell: (j) => j.customer.name,
+              },
+              {
+                header: "Order",
+                className: "whitespace-nowrap",
+                cell: (j) => j.order.number,
               },
               {
                 header: "Status",

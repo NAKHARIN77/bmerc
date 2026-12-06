@@ -99,7 +99,7 @@ export function LabelPage() {
         <div className="min-w-0 text-[5.5pt] leading-[1.4]">
           <b className="block text-[6.5pt]">{code}</b>
           <div className="truncate">{v.model}</div>
-          {j && <div>Ticket: {j.number}</div>}
+          {j && <div>Job: {j.number}</div>}
           <div>Test: {test ? `${test.passed ? "Pass" : "Fail"} on ${fmtDate(test.testedOn)}` : "Not tested"}</div>
           <div className="line-clamp-2">Work: {test?.workDone || j?.workNote || "-"}</div>
         </div>
@@ -176,7 +176,7 @@ export function LabelPage() {
             empty="No labels printed yet"
             columns={[
               // Newest first: the last row is the first print; every row above it is a reprint.
-              { header: "Ticket", cell: (l) => (j && l.id !== j.qrPrintLogs[j.qrPrintLogs.length - 1].id ? `${j.number} · Reprint` : j?.number) },
+              { header: "Job", cell: (l) => (j && l.id !== j.qrPrintLogs[j.qrPrintLogs.length - 1].id ? `${j.number} · Reprint` : j?.number) },
               { header: "Printed", cell: (l) => `${fmtDateTime(l.printedAt)}${l.copies > 1 ? ` (${l.copies} copies)` : ""}` },
               { header: "Printed by", cell: (l) => l.by ?? "—" },
             ]}

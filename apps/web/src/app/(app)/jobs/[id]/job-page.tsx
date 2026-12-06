@@ -17,20 +17,28 @@ import { useApi } from "@/lib/use-api";
 import { useSession } from "@/lib/session";
 import type { Assignee, ComponentResult, JobDetail } from "@/lib/types";
 import { StatusChip } from "@/components/chips";
-import { Alert, Button, ButtonLink, Card, Chip, ErrorState, Facts, Loading, PageHeader, Select, Table, Textarea } from "@/components/ui";
+import { INVOICE_STATUS_LABEL, money } from "@/components/order-bits";
+import { Alert, Button, ButtonLink, Card, ErrorState, Loading, PageHeader, Select, Table, Textarea } from "@/components/ui";
 
-// Prototype timeline: ● for steps reached, ○ (muted) for the rest.
-const STEPS = ["Intake", "Diagnosis", "Repair", "QC test", "Ready for release"] as const;
-const REACHED: Record<JobStatus, number> = { todo: 1, in_repair: 2, waiting_parts: 2, unrepairable: 2, qc_passed: 4, dispatched: 5 };
+// Progress: ● for steps reached, ○ (muted) for the rest. The steps are the real stages a job goes through;
+// a job that cannot be repaired shows "Cannot repair" where the others show "Passed QC".
+const steps = (cannotRepair: boolean) => ["Received", "Repair started", cannotRepair ? "Cannot repair" : "Passed QC", "Returned to customer"];
+const REACHED: Record<JobStatus, number> = { todo: 1, in_repair: 2, waiting_parts: 2, unrepairable: 3, qc_passed: 3, dispatched: 4 };
+const ON_BENCH: JobStatus[] = ["in_repair", "waiting_parts"];
 const RESULT: Record<ComponentResult, string> = { repaired: "Repaired", replaced: "Replaced", unchanged: "Not changed" };
 
-/** Job detail, as in the prototype. Status changes happen on the bench board; tests and parts on the test record page. */
+/**
+ * Job detail. What a visit needs first is at the top (the work, the device and fault, progress); photos and chip maps
+ * open short and unfold when they have something or when a technician is working on the job (2026-12-06).
+ */
 export function JobPage() {
   const { id } = useParams<{ id: string }>();
   const { can, me } = useSession();
   const received = useSearchParams().get("received");
   const job = useApi<JobDetail>(`/jobs/${id}`);
   const bench = can("head_technician", "technician");
+  // Orders are for the people who receive, bill and send back.
+  const office = can("company_admin", "site_manager", "head_technician");
   const back = bench ? (
     <ButtonLink href="/board" variant="secondary">
       Back to board
@@ -56,11 +64,24 @@ export function JobPage() {
       <PageHeader
         title={`Job ${j.number}`}
         subtitle={`${j.device.model} · ${j.customer.name} · ${j.site.name}`}
-        actions={back}
+        actions={
+          <>
+            {back}
+            {office && (
+              <ButtonLink href={`/orders/${j.order.id}`} variant="secondary" icon="list">
+                {`Order ${j.order.number}`}
+              </ButtonLink>
+            )}
+          </>
+        }
       />
+      <p className="-mt-1 mb-4 text-sm text-muted">
+        {j.order.items === 1 ? `The only item in order ${j.order.number}.` : `One of ${j.order.items} items in order ${j.order.number}.`}
+        {office && " The invoice and the return to the customer are on the order."}
+      </p>
       {received && j.status === "todo" && (
         <div className="mb-4 rounded-lg bg-[#d1fae5] px-4 py-3 font-semibold text-success">
-          Job {j.number} received. It is now in To Do on the technician board.
+          Job {j.number} received. It is now in To Do on the job board.
         </div>
       )}
       <WorkCard job={j} onSaved={job.reload} />
@@ -90,6 +111,18 @@ export function JobPage() {
             <IconFact icon="wrench" label="Work type">
               <WorkTypeField value={j.workType} charged={j.creditsCharged} evidence={j.workEvidence} weights={me.creditWeights} />
             </IconFact>
+            <IconFact icon="printer" label="QR label">
+              {j.device.qrCode ? (
+                <>
+                  <span className="font-mono">{j.device.qrCode}</span>
+                  <Link href={`/devices/${j.device.id}/label?job=${j.id}`} className="ml-2 text-info hover:underline">
+                    Print label
+                  </Link>
+                </>
+              ) : (
+                <span className="font-normal text-muted">Made when the job passes QC</span>
+              )}
+            </IconFact>
           </div>
           <b className="mb-2 mt-6 block text-base">Parts used</b>
           {j.parts.length === 0 ? (
@@ -107,86 +140,67 @@ export function JobPage() {
               ))}
             </ul>
           )}
+          {j.components.length > 0 && (
+            <>
+              <b className="mb-2 mt-6 block text-base">Work done</b>
+              <Table
+                rows={j.components}
+                rowKey={(c) => c.id}
+                columns={[
+                  { header: "Component", cell: (c) => (c.serialNo ? `${c.component} (${c.replacementSerialNo ? `${c.serialNo} → ${c.replacementSerialNo}` : c.serialNo})` : c.component) },
+                  { header: "Work done", cell: (c) => c.workDone ?? "—" },
+                  { header: "Result", cell: (c) => RESULT[c.result] },
+                ]}
+              />
+            </>
+          )}
         </Card>
-        <Card>
-          <b className="text-base">Timeline</b>
-          <div className="mt-3 leading-[1.9]">
-            {STEPS.map((step, i) => (
-              <div key={step} className={i < REACHED[j.status] ? "" : "text-muted"}>
-                {i < REACHED[j.status] ? "●" : "○"} {step}
-              </div>
-            ))}
-          </div>
-          <div className="mt-5 flex items-center justify-between">
-            <b className="text-sm">History</b>
-            <span className="text-xs text-muted">Newest first</span>
-          </div>
-          <HistoryList events={j.events} />
-        </Card>
+        <div className="space-y-4">
+          <Card>
+            <b className="text-base">Progress</b>
+            <div className="mt-3 leading-[1.9]">
+              {steps(j.status === "unrepairable" || !!j.unrepairableReason).map((step, i) => (
+                <div key={step} className={i < REACHED[j.status] ? "" : "text-muted"}>
+                  {i < REACHED[j.status] ? "●" : "○"} {step}
+                </div>
+              ))}
+            </div>
+            <div className="mt-5 flex items-center justify-between">
+              <b className="text-sm">History</b>
+              <span className="text-xs text-muted">Newest first</span>
+            </div>
+            <HistoryList events={j.events} />
+          </Card>
+          {j.can.bill && <InvoiceCard job={j} />}
+        </div>
       </div>
 
-      <JobPhotosCard jobId={j.id} />
-      <Card className="mt-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <b className="text-base">QR label for this device</b>
-          {j.device.qrCode && <ButtonLink href={`/devices/${j.device.id}/label?job=${j.id}`}>Print QR label</ButtonLink>}
-        </div>
-        <p className="mb-4 mt-4 text-muted">Created when the job passes QC. Technicians scan it to see the full repair history of this device.</p>
-        <Facts
-          items={[
-            ["QR code", j.device.qrCode ?? "—"],
-            [
-              "Label status",
-              j.device.qrCode ? (
-                <Chip key="q" tone="success">
-                  Created
-                </Chip>
-              ) : (
-                <span key="q">
-                  <Chip tone="warn">Pending</Chip> <b className="font-medium">Created after QC</b>
-                </span>
-              ),
-            ],
-          ]}
-        />
-        <div className="mt-4">
-          <Table
-            rows={j.components}
-            rowKey={(c) => c.id}
-            empty="No component work recorded yet"
-            columns={[
-              { header: "Component", cell: (c) => (c.serialNo ? `${c.component} (${c.replacementSerialNo ? `${c.serialNo} → ${c.replacementSerialNo}` : c.serialNo})` : c.component) },
-              { header: "Work done", cell: (c) => c.workDone ?? "—" },
-              { header: "Result", cell: (c) => RESULT[c.result] },
-            ]}
-          />
-        </div>
-      </Card>
-      <ChipMapsCard job={j} onSaved={job.reload} />
-      {j.can.bill && <InvoiceCard job={j} />}
+      <JobPhotosCard jobId={j.id} fold startOpen={bench && ON_BENCH.includes(j.status)} />
+      <ChipMapsCard job={j} onSaved={job.reload} fold startOpen={bench && ON_BENCH.includes(j.status)} />
     </>
   );
 }
 
-const MONEY = (cents: number, currency: string) => new Intl.NumberFormat("en-US", { style: "currency", currency }).format(cents / 100);
-const INVOICE_STATUS = { unpaid: "Unpaid", partial: "Part paid", paid: "Paid", void: "Void" } as const;
-
-/** The job's repair invoice to the customer (admins and site managers). */
+/** The invoice of the order this job is in (admins and site managers). One invoice covers every item in the order. */
 function InvoiceCard({ job: j }: { job: JobDetail }) {
   const inv = j.invoice;
   return (
-    <Card className="mt-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <b className="text-base">Repair invoice</b>
-          <p className="mt-1 text-sm text-muted">
-            {inv
-              ? `${inv.number} · ${MONEY(inv.totalCents, inv.currency)} · paid ${MONEY(inv.paidCents, inv.currency)} · ${INVOICE_STATUS[inv.status]}`
-              : "No invoice yet. Bill the customer for labor and the parts used."}
-          </p>
-        </div>
-        {inv ? <ButtonLink href={`/repair-invoices/${inv.id}`}>Open invoice</ButtonLink> : <ButtonLink href={`/jobs/${j.id}/invoice`}>Create invoice</ButtonLink>}
-      </div>
+    <Card>
+      <b className="text-base">Invoice</b>
+      <p className="mb-3 mt-1 text-sm text-muted">
+        {inv
+          ? `${inv.number} for order ${j.order.number} · ${money(inv.totalCents, inv.currency)} · paid ${money(inv.paidCents, inv.currency)} · ${INVOICE_STATUS_LABEL[inv.status]}`
+          : `Order ${j.order.number} is not billed yet. One invoice covers ${j.order.items === 1 ? "this item" : `all ${j.order.items} items in the order`}.`}
+      </p>
+      {inv ? (
+        <ButtonLink href={`/repair-invoices/${inv.id}`} variant="secondary">
+          Open invoice
+        </ButtonLink>
+      ) : (
+        <ButtonLink href={`/orders/${j.order.id}/invoice`} variant="secondary">
+          Create invoice
+        </ButtonLink>
+      )}
     </Card>
   );
 }
@@ -236,7 +250,7 @@ function TechnicianField({ job: j, onSaved }: { job: JobDetail; onSaved: () => v
 }
 
 /**
- * The same controls as the job's card on the bench board, so a technician can move the job on from here:
+ * The same controls as the job's card on the job board, so a technician can move the job on from here:
  * start, write what they are repairing, record a test, pass to QC, ask for parts, give up, or return it.
  */
 function WorkCard({ job: j, onSaved }: { job: JobDetail; onSaved: () => void }) {

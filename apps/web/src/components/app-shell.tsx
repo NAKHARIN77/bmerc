@@ -8,6 +8,7 @@ import { Avatar, RoleBadge, roleDoes, roleKey, roleLabel, roleStyle, workplace }
 import { SessionProvider, useSession, WELCOME_HIDDEN_PREFIX } from "@/lib/session";
 import { Icon, type IconName } from "./icons";
 import { SupportChat } from "./support-chat";
+import { JOB_VIEW_PATHS } from "./job-views";
 import { Button, ButtonLink, Card } from "./ui";
 import { useApi } from "@/lib/use-api";
 import type { Me, PartRequestNews, Usage } from "@/lib/types";
@@ -34,16 +35,21 @@ const NAV: Array<{ group: string; items: NavItem[] }> = [
   {
     group: "Daily work",
     items: [
-      { label: "Dashboard", href: "/dashboard", icon: "grid", roles: [...ADMIN, "stock_keeper"], also: ["/jobs", "/board"] },
-      { label: "My jobs", href: "/board", icon: "wrench", roles: BENCH, also: ["/jobs", "/job-cards"], badge: "partNews" },
+      { label: "Dashboard", href: "/dashboard", icon: "grid", roles: ADMIN },
+      // Stock keepers have no Jobs item: a job they open from a part request stays under Dashboard.
+      { label: "Dashboard", href: "/dashboard", icon: "grid", roles: ["stock_keeper"], also: ["/jobs", "/board"] },
+      // Technicians open Jobs on the board (their daily page); the office opens it on the list. Same name for both.
+      { label: "Jobs", href: "/board", icon: "wrench", roles: BENCH, also: ["/jobs", "/job-cards"], badge: "partNews" },
+      // What customers sent in: one order per delivery, with its items, its one invoice and the return (2026-12-06).
+      { label: "Orders", href: "/orders", icon: "clipboard", roles: [...ADMIN, "head_technician"], also: ["/repair-invoices"] },
+      // Every item being repaired. One menu item, three views (list, board, by technician): see JobViews.
+      { label: "Jobs", href: "/jobs", icon: "wrench", roles: ADMIN, also: ["/board", "/job-cards"] },
       { label: "Scan QR", href: "/scan", icon: "qr", roles: BENCH },
       { label: "My team", href: "/team", icon: "users", roles: BENCH },
       // Customers first: a repair starts when a customer brings a device in ("Receive device").
       { label: "Customers", href: "/customers", icon: "users", roles: ADMIN },
       // Every job a miner or board has had, found by its serial number (the same history a QR scan opens).
       { label: "Devices", href: "/devices", icon: "history", roles: [...ADMIN, ...BENCH] },
-      // Every technician and the jobs they hold, per site: who is busy, who is free, and the jobs nobody has taken yet.
-      { label: "Job cards", href: "/job-cards", icon: "wrench", roles: ADMIN },
     ],
   },
   {
@@ -127,7 +133,7 @@ function Shell({ children }: { children: ReactNode }) {
   const [flipped, setFlipped] = useState(false);
   const decider = !!me.role && ["stock_keeper", "company_admin", "site_manager", "head_technician"].includes(me.role);
   const pendingRequests = useApi<{ count: number }>(decider && me.company?.status === "active" ? "/part-requests/pending-count" : null);
-  // Answers to the user's own part requests (usually a technician's) not seen yet: badge on My jobs + notice.
+  // Answers to the user's own part requests (usually a technician's) not seen yet: badge on Jobs + notice.
   const news = useApi<PartRequestNews[]>(!me.isPlatformAdmin && me.company?.status === "active" ? "/part-requests/news" : null);
   // Conversations with a message the platform owner has not read (Support inbox).
   const supportUnread = useApi<{ count: number }>(me.isPlatformAdmin ? "/platform/support/unread" : null);
@@ -153,13 +159,14 @@ function Shell({ children }: { children: ReactNode }) {
   const matchLen = (i: NavItem) =>
     Math.max(-1, ...[i.href, ...(i.also ?? [])].filter((h) => pathname === h || pathname.startsWith(`${h}/`)).map((h) => h.length));
   const visibleItems = menu.flatMap((g) => g.items.filter(visible));
-  // "Receive device" on a customer's page opens /jobs/new?customer=…: keep Customers lit there, not Dashboard.
-  const fromCustomer = pathname === "/jobs/new" && /[?&]customer=/.test(search) && visibleItems.some((i) => i.href === "/customers");
+  // "New order" on a customer's page opens /orders/new?customer=…: keep Customers lit there, not Orders.
+  const fromCustomer = pathname === "/orders/new" && /[?&]customer=/.test(search) && visibleItems.some((i) => i.href === "/customers");
   const activeHref = fromCustomer
     ? "/customers"
     : visibleItems.reduce<{ href: string | null; len: number }>((best, i) => (matchLen(i) > best.len ? { href: i.href, len: matchLen(i) } : best), { href: null, len: -1 }).href;
   // Menu pages are the top of their section; every other page gets a "Back" link at the top left.
-  const menuPage = menu.some((g) => g.items.some((i) => visible(i) && i.href === pathname));
+  // The three job views are tabs of one menu item, so each of them is a top page too.
+  const menuPage = menu.some((g) => g.items.some((i) => visible(i) && i.href === pathname)) || (!me.isPlatformAdmin && JOB_VIEW_PATHS.includes(pathname));
   const homeHref = me.isPlatformAdmin || !(me.role === "technician" || me.role === "head_technician") ? "/dashboard" : "/board";
   const home = pathname === "/dashboard" || (pathname === "/board" && (me.role === "technician" || me.role === "head_technician"));
 
