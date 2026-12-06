@@ -13,6 +13,7 @@ import { qs } from "@/lib/use-debounced";
 import { useSession } from "@/lib/session";
 import type { Assignee, JobRow, Page, Site, Team } from "@/lib/types";
 import { NoAccess } from "@/components/app-shell";
+import { JobViews } from "@/components/job-views";
 import { Alert, Button, ButtonLink, Card, PageHeader, Select, Textarea } from "@/components/ui";
 
 const COLS: Array<[Exclude<JobStatus, "dispatched">, string]> = [
@@ -52,7 +53,7 @@ function whyNot(job: JobRow, to: JobStatus): string {
 type Ask = { job: JobRow; to: "waiting_parts" | "unrepairable" };
 type Move = (job: JobRow, to: JobStatus, extra?: Record<string, string>) => Promise<boolean>;
 
-/** Technician Bench Board (prototype "My jobs"): open jobs by stage. Drag a card or use its buttons. */
+/** Jobs, board view (prototype "My jobs"): open jobs by stage. Drag a card or use its buttons. */
 export function BoardPage() {
   const { me, can } = useSession();
   const router = useRouter();
@@ -148,25 +149,21 @@ export function BoardPage() {
   return (
     <>
       <PageHeader
-        title="Technician Bench Board"
-        subtitle={`${place} · Drag a job card to move it to another stage`}
+        title="Jobs"
+        subtitle={`${place} · Drag a job to move it to another stage`}
         actions={
           <>
-            {canAssign && (
-              <ButtonLink href="/job-cards" variant="secondary">
-                Technician job cards
-              </ButtonLink>
-            )}
             {/* Technicians can't open jobs, so they only get Scan Miner QR. */}
             {canAssign && (
-              <ButtonLink href="/jobs/new" variant="secondary">
-                + New Diagnosis / Scan Ticket
+              <ButtonLink href="/orders/new" variant="secondary">
+                + New order
               </ButtonLink>
             )}
             <ButtonLink href="/scan">Scan Miner QR</ButtonLink>
           </>
         }
       />
+      <JobViews />
       <Card className="mb-4 flex flex-wrap gap-x-8 gap-y-2 !py-3.5">
         <span>
           Assigned: <b>{shown.filter((j) => j.assignee).length}</b>
@@ -271,11 +268,11 @@ export function BoardPage() {
         })}
       </div>
       <p className="mt-4 text-sm text-muted">
-        Jobs returned to customers leave the board. Find them in{" "}
+        Jobs returned to customers leave the board. Find them in the{" "}
         <Link href="/jobs" className="text-info">
-          Jobs
-        </Link>
-        .
+          List
+        </Link>{" "}
+        view.
       </p>
     </>
   );

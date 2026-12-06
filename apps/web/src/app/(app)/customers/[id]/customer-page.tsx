@@ -5,11 +5,13 @@ import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { useSession } from "@/lib/session";
-import type { CustomerDetail, JobRow, JobSummary, Page } from "@/lib/types";
+import type { CustomerDetail, JobRow, JobSummary, OrderRow, Page } from "@/lib/types";
+import { fmtDate } from "@/lib/format";
+import { InvoiceCell, OrderStatusChip, itemsLabel } from "@/components/order-bits";
 import { ShippingCard } from "@/components/shipping-address";
 import { NoAccess } from "@/components/app-shell";
 import { StatusChip } from "@/components/chips";
-import { Alert, Button, ButtonLink, Card, CellLink, ErrorState, Kpi, KpiRow, Loading, PageHeader, Table } from "@/components/ui";
+import { Alert, Button, ButtonLink, Card, CellLink, ErrorState, Kpi, KpiRow, Loading, PageHeader, SectionTitle, Table } from "@/components/ui";
 
 export function CustomerPage() {
   const { id } = useParams<{ id: string }>();
@@ -19,6 +21,8 @@ export function CustomerPage() {
   const customer = useApi<CustomerDetail>(allowed ? `/customers/${id}` : null);
   const summary = useApi<JobSummary>(allowed ? `/jobs/summary?customerId=${id}` : null);
   const jobs = useApi<Page<JobRow>>(allowed ? `/jobs?customerId=${id}&limit=100` : null);
+  const orders = useApi<Page<OrderRow>>(allowed ? `/orders?customerId=${id}&limit=100` : null);
+  const seesMoney = can("company_admin", "site_manager");
   const [error, setError] = useState<string | null>(null);
 
   if (!allowed) return <NoAccess />;
@@ -62,7 +66,7 @@ export function CustomerPage() {
                 Edit customer
               </ButtonLink>
             )}
-            {can("company_admin", "site_manager", "head_technician") && <ButtonLink href={`/jobs/new?customer=${c.id}`}>+ Receive device</ButtonLink>}
+            {can("company_admin", "site_manager", "head_technician") && <ButtonLink href={`/orders/new?customer=${c.id}`}>+ New order</ButtonLink>}
             {canDelete && (
               <Button variant="danger" onClick={remove}>
                 Delete
@@ -87,6 +91,27 @@ export function CustomerPage() {
         </dl>
       </Card>
       <ShippingCard customer={c} canEdit={can("company_admin")} />
+      <SectionTitle className="mt-6">Orders</SectionTitle>
+      {orders.error ? (
+        <ErrorState error={orders.error} onRetry={orders.reload} />
+      ) : !orders.data ? (
+        <Loading />
+      ) : (
+        <Table
+          rows={orders.data.items}
+          rowKey={(o) => o.id}
+          onRowClick={(o) => router.push(`/orders/${o.id}`)}
+          empty="No orders from this customer at your sites yet"
+          columns={[
+            { header: "Order", className: "whitespace-nowrap", cell: (o) => <CellLink href={`/orders/${o.id}`}>{o.number}</CellLink> },
+            { header: "Items", cell: (o) => `${itemsLabel(o.items)}, ${o.finished} finished` },
+            { header: "Received", className: "whitespace-nowrap", cell: (o) => `${fmtDate(o.receivedAt)} at ${o.site.name}` },
+            ...(seesMoney ? [{ header: "Invoice", cell: (o: OrderRow) => <InvoiceCell invoice={o.invoice} /> }] : []),
+            { header: "Status", className: "whitespace-nowrap", cell: (o) => <OrderStatusChip status={o.status} /> },
+          ]}
+        />
+      )}
+      <SectionTitle className="mt-6">Every item sent in</SectionTitle>
       {jobs.error ? (
         <ErrorState error={jobs.error} onRetry={jobs.reload} />
       ) : !jobs.data ? (
@@ -98,8 +123,9 @@ export function CustomerPage() {
           onRowClick={(j) => router.push(`/jobs/${j.id}`)}
           empty="No jobs for this customer that you can see"
           columns={[
-            { header: "Ticket", className: "whitespace-nowrap", cell: (j) => <CellLink href={`/jobs/${j.id}`}>{j.number}</CellLink> },
+            { header: "Job", className: "whitespace-nowrap", cell: (j) => <CellLink href={`/jobs/${j.id}`}>{j.number}</CellLink> },
             { header: "Device", cell: (j) => j.device.model },
+            { header: "Order", className: "whitespace-nowrap", cell: (j) => j.order.number },
             { header: "Received at site", cell: (j) => j.site.name },
             { header: "Status", className: "whitespace-nowrap", cell: (j) => <StatusChip status={j.status} /> },
             { header: "Technician", className: "whitespace-nowrap", cell: (j) => j.assignee?.fullName ?? "Unassigned" },

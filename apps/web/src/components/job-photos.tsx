@@ -6,7 +6,7 @@ import { useApi } from "@/lib/use-api";
 import { fmtDateTime } from "@/lib/format";
 import { shrinkImage, toBase64 } from "@/lib/image";
 import type { JobPhoto, PhotoKind } from "@/lib/types";
-import { Alert, Button, Card, Chip, Input, Select } from "@/components/ui";
+import { Alert, Button, Card, Chip, FoldCard, Input, Select } from "@/components/ui";
 import { Icon } from "@/components/icons";
 
 // Repair photos (owner's decision 2026-12-04): what is broken, what is being worked on, what was repaired.
@@ -189,9 +189,13 @@ interface PhotoList {
   max: number;
 }
 
-/** Photos on one job: take or attach new ones (whoever works on the job) and look at them. */
-export function JobPhotosCard({ jobId, className }: { jobId: string; className?: string }) {
+/**
+ * Photos on one job: take or attach new ones (whoever works on the job) and look at them.
+ * With `fold` the card opens short on a long page: closed until there are photos, unless `startOpen`.
+ */
+export function JobPhotosCard({ jobId, className, fold, startOpen }: { jobId: string; className?: string; fold?: boolean; startOpen?: boolean }) {
   const list = useApi<PhotoList>(`/jobs/${jobId}/photos`);
+  const [open, setOpen] = useState<boolean | null>(null);
   const [kind, setKind] = useState<PhotoKind>("damage");
   const [component, setComponent] = useState("");
   const [caption, setCaption] = useState("");
@@ -232,20 +236,9 @@ export function JobPhotosCard({ jobId, className }: { jobId: string; className?:
     }
   }
 
-  return (
-    <Card className={className ?? "mt-4"}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <b className="text-base">Repair photos</b>
-          <p className="mt-1 text-sm text-muted">Where it is broken, what is being repaired, and what was repaired. Click a photo to see it full size.</p>
-        </div>
-        {d && (
-          <span className="text-xs text-muted">
-            {d.photos.length} / {d.max} photos
-          </span>
-        )}
-      </div>
-
+  const hint = "Where it is broken, what is being repaired, and what was repaired. Click a photo to see it full size.";
+  const body = (
+    <>
       {d?.canAdd && (
         <div className="mt-4 rounded-lg bg-field p-4">
           {!d.ready ? (
@@ -323,6 +316,37 @@ export function JobPhotosCard({ jobId, className }: { jobId: string; className?:
           />
         )}
       </div>
+    </>
+  );
+
+  if (fold) {
+    return (
+      <FoldCard
+        className={className ?? "mt-4"}
+        title="Repair photos"
+        summary={d ? (d.photos.length ? `${d.photos.length} of ${d.max}` : "None yet") : undefined}
+        open={open ?? (!!startOpen || (d?.photos.length ?? 0) > 0)}
+        onToggle={setOpen}
+      >
+        <p className="text-sm text-muted">{hint}</p>
+        {body}
+      </FoldCard>
+    );
+  }
+  return (
+    <Card className={className ?? "mt-4"}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <b className="text-base">Repair photos</b>
+          <p className="mt-1 text-sm text-muted">{hint}</p>
+        </div>
+        {d && (
+          <span className="text-xs text-muted">
+            {d.photos.length} / {d.max} photos
+          </span>
+        )}
+      </div>
+      {body}
     </Card>
   );
 }

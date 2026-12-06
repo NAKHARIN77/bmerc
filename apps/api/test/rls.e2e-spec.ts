@@ -25,6 +25,7 @@ afterAll(async () => {
   await owner.jobPayment.deleteMany({ where: both });
   await owner.jobInvoice.deleteMany({ where: both }); // lines cascade
   await owner.job.deleteMany({ where: both });
+  await owner.repairOrder.deleteMany({ where: both });
   await owner.device.deleteMany({ where: both });
   await owner.userSite.deleteMany({ where: both });
   await owner.site.deleteMany({ where: both });
@@ -73,18 +74,21 @@ describe('Row-Level Security between companies', () => {
     });
     await owner.userSite.create({ data: { companyId: b, userId: user.id, siteId: site.id } });
     const device = await owner.device.create({ data: { companyId: b, customerId: customer.id, model: 'S19', serialNo: `SN-${tag}` } });
+    const order = await owner.repairOrder.create({ data: { companyId: b, number: `RO-${tag}`, customerId: customer.id, siteId: site.id } });
     const job = await owner.job.create({
-      data: { companyId: b, number: `TK-${tag}`, deviceId: device.id, customerId: customer.id, siteId: site.id },
+      data: { companyId: b, orderId: order.id, number: `TK-${tag}`, deviceId: device.id, customerId: customer.id, siteId: site.id },
     });
     const invoice = await owner.jobInvoice.create({
       data: {
-        companyId: b, jobId: job.id, number: `RI-${tag}`, currency: 'THB', subtotalCents: 50000, totalCents: 50000,
-        lines: { create: [{ companyId: b, kind: 'labor', description: 'Hashboard repair', unitPriceCents: 50000, amountCents: 50000 }] },
+        companyId: b, orderId: order.id, number: `RI-${tag}`, currency: 'THB', subtotalCents: 50000, totalCents: 50000,
+        lines: { create: [{ companyId: b, jobId: job.id, kind: 'labor', description: 'Hashboard repair', unitPriceCents: 50000, amountCents: 50000 }] },
       },
     });
     await owner.jobPayment.create({ data: { companyId: b, invoiceId: invoice.id, amountCents: 50000, paidAt: new Date() } });
 
     const asA = forTenant(app, a);
+    expect(await asA.repairOrder.findMany({ where: { companyId: b } })).toHaveLength(0);
+    expect(await forTenant(app, b).repairOrder.findMany({ where: { id: order.id } })).toHaveLength(1);
     expect(await asA.jobInvoice.findMany({ where: { companyId: b } })).toHaveLength(0);
     expect(await asA.jobInvoiceLine.findMany({ where: { companyId: b } })).toHaveLength(0);
     expect(await asA.jobPayment.findMany({ where: { companyId: b } })).toHaveLength(0);
@@ -100,6 +104,7 @@ describe('Row-Level Security between companies', () => {
     expect(await admin.site.findMany({ where: { companyId: b } })).toHaveLength(1);
     expect(await admin.userSite.findMany({ where: { companyId: b } })).toHaveLength(1);
     expect(await admin.job.findMany({ where: { companyId: b } })).toHaveLength(0);
+    expect(await admin.repairOrder.findMany({ where: { companyId: b } })).toHaveLength(0);
     expect(await admin.device.findMany({ where: { companyId: b } })).toHaveLength(0);
     expect(await admin.jobInvoice.findMany({ where: { companyId: b } })).toHaveLength(0);
     expect(await admin.jobPayment.findMany({ where: { companyId: b } })).toHaveLength(0);

@@ -25,7 +25,7 @@ async function wipe() {
   // so set the shared BMERC list (company_id NULL) aside and put it back, all on one connection.
   await db.$transaction(async (tx) => {
     await tx.$executeRawUnsafe('CREATE TEMP TABLE keep_models ON COMMIT DROP AS SELECT * FROM miner_models WHERE company_id IS NULL');
-    await tx.$executeRawUnsafe(`TRUNCATE job_payments, job_invoice_lines, job_invoices, user_sites, user_tokens,
+    await tx.$executeRawUnsafe(`TRUNCATE job_payments, job_invoice_lines, job_invoices, repair_orders, user_sites, user_tokens,
       part_requests, job_parts, stock_transfers, stock_movements, site_stock, qr_print_logs, job_tests, job_components, job_events,
       jobs, devices, parts, counters, refresh_tokens, audit_logs, invoices, subscriptions, users, teams, sites, customers,
       companies, plans RESTART IDENTITY CASCADE`);
@@ -140,25 +140,35 @@ async function main() {
     }
   }
 
-  // Devices + jobs across every board column
-  const jobDefs: Array<{ model: string; serial: string; cust: string; site: string; status: JobStatus; who?: string; fault: string; days: number; qr?: string; reason?: string }> = [
+  // Devices + jobs across every board column. Jobs with the same `lot` came in together and share one order;
+  // a job with no lot is an order of its own.
+  const jobDefs: Array<{ model: string; serial: string; cust: string; site: string; status: JobStatus; who?: string; fault: string; days: number; qr?: string; reason?: string; lot?: string }> = [
     { model: 'Antminer S19 Pro', serial: 'S19P-220410-0113', cust: bitfarm.id, site: site1.id, status: 'in_repair', who: tech1.id, fault: 'Hashboard 2 not detected', days: 3 },
-    { model: 'Antminer S19j Pro', serial: 'S19JP-221102-0451', cust: bitfarm.id, site: site1.id, status: 'waiting_parts', who: tech1.id, fault: 'PSU fails under load', days: 5 },
-    { model: 'Antminer S19 XP', serial: 'S19XP-230115-0078', cust: bkk.id, site: site2.id, status: 'todo', fault: 'Low hashrate on chain 0', days: 1 },
+    { model: 'Antminer S19j Pro', serial: 'S19JP-221102-0451', cust: bitfarm.id, site: site1.id, status: 'waiting_parts', who: tech1.id, fault: 'PSU fails under load', days: 7, lot: 'bitfarm-1' },
+    { model: 'Antminer S19 XP', serial: 'S19XP-230115-0078', cust: bkk.id, site: site2.id, status: 'todo', fault: 'Low hashrate on chain 0', days: 2, lot: 'bkk-1' },
     { model: 'Antminer T19', serial: 'T19-210908-0332', cust: bkk.id, site: site2.id, status: 'unrepairable', who: tech2.id, fault: 'Burnt control board', days: 9, reason: 'Control board and two hashboards burnt; repair cost exceeds device value' },
-    { model: 'Antminer S19 Pro', serial: 'S19P-220410-0120', cust: bitfarm.id, site: site1.id, status: 'qc_passed', who: tech1.id, fault: 'Fan error', days: 7, qr: 'BMERC-7K3QX9MD' },
+    { model: 'Antminer S19 Pro', serial: 'S19P-220410-0120', cust: bitfarm.id, site: site1.id, status: 'qc_passed', who: tech1.id, fault: 'Fan error', days: 7, qr: 'BMERC-7K3QX9MD', lot: 'bitfarm-1' },
     { model: 'Whatsminer M30S', serial: 'M30S-211230-0999', cust: bitfarm.id, site: site1.id, status: 'todo', fault: 'No network connection', days: 0 },
-    { model: 'Antminer S19 Pro', serial: 'S19P-220410-0188', cust: bkk.id, site: site2.id, status: 'in_repair', who: tech2.id, fault: 'Temperature sensor error', days: 2 },
+    { model: 'Antminer S19 Pro', serial: 'S19P-220410-0188', cust: bkk.id, site: site2.id, status: 'in_repair', who: tech2.id, fault: 'Temperature sensor error', days: 2, lot: 'bkk-1' },
   ];
   let n = 100;
+  const lots = new Map<string, string>();
   for (const j of jobDefs) {
     n += 1;
+    let orderId = j.lot ? lots.get(j.lot) : undefined;
+    if (!orderId) {
+      const order = await db.repairOrder.create({
+        data: { companyId: C, number: `RO-2026-${String(lots.size + 1).padStart(4, '0')}`, customerId: j.cust, siteId: j.site, receivedAt: daysAgo(j.days), createdById: admin.id },
+      });
+      orderId = order.id;
+      lots.set(j.lot ?? j.serial, orderId);
+    }
     const device = await db.device.create({
       data: { companyId: C, customerId: j.cust, model: j.model, minerModelId: modelIdByName.get(j.model) ?? null, serialNo: j.serial, hashrateTh: 104, qrCode: j.qr ?? null },
     });
     const job = await db.job.create({
       data: {
-        companyId: C, number: `TK-2026-${String(n).padStart(4, '0')}`, deviceId: device.id, customerId: j.cust, siteId: j.site,
+        companyId: C, orderId, number: `TK-2026-${String(n).padStart(4, '0')}`, deviceId: device.id, customerId: j.cust, siteId: j.site,
         assigneeId: j.who ?? null, status: j.status, reportedFault: j.fault, unrepairableReason: j.reason ?? null,
         receivedAt: daysAgo(j.days), qcPassedAt: j.status === 'qc_passed' ? daysAgo(1) : null,
       },
@@ -176,6 +186,7 @@ async function main() {
     }
   }
   await db.counter.create({ data: { companyId: C, key: 'job:2026', value: n } });
+  await db.counter.create({ data: { companyId: C, key: 'order:2026', value: lots.size } });
 
   // ── Other companies for the platform-owner views ──
   const others = [

@@ -9,11 +9,12 @@ import { fmtDate } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import type { JobRow, Page, Technician } from "@/lib/types";
 import { NoAccess } from "@/components/app-shell";
+import { JobViews } from "@/components/job-views";
 import { StatusChip } from "@/components/chips";
 import { Alert, ButtonLink, Card, ErrorState, Loading, PageHeader, Select } from "@/components/ui";
 
 /**
- * Technician job cards (prototype "teamboard"): every technician and the jobs they hold, plus the queue of
+ * Jobs, by-technician view (prototype "teamboard"): every technician and the jobs they hold, plus the queue of
  * jobs nobody has taken yet, so whoever hands out work sees who is free before assigning.
  */
 export function JobCardsPage() {
@@ -58,8 +59,8 @@ export function JobCardsPage() {
   return (
     <>
       <PageHeader
-        title="Technician job cards"
-        subtitle="Every technician in your company and the job cards assigned to them"
+        title="Jobs"
+        subtitle="Who holds which jobs, and the jobs still waiting for a technician"
         actions={
           <>
             {siteOptions.length > 1 && (
@@ -77,12 +78,10 @@ export function JobCardsPage() {
                 Technicians
               </ButtonLink>
             )}
-            <ButtonLink href="/board" variant="secondary">
-              Bench board
-            </ButtonLink>
           </>
         }
       />
+      <JobViews />
       {error && <Alert>{error}</Alert>}
       {techs.error || jobs.error ? (
         <ErrorState error={(techs.error ?? jobs.error)!} onRetry={reload} />
@@ -159,7 +158,7 @@ export function JobCardsPage() {
                     ))}
                   </div>
                 ) : (
-                  <p className="text-sm text-muted">No job cards assigned.</p>
+                  <p className="text-sm text-muted">No jobs assigned.</p>
                 )}
               </Card>
             );

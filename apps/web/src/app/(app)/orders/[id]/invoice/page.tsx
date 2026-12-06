@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { InvoiceFormPage } from "./invoice-form";
+import { OrderInvoiceFormPage } from "./invoice-form";
 
 export const metadata: Metadata = { title: "Repair invoice" };
 
@@ -7,5 +7,5 @@ export const metadata: Metadata = { title: "Repair invoice" };
 export const instant = false;
 
 export default function Page() {
-  return <InvoiceFormPage />;
+  return <OrderInvoiceFormPage />;
 }

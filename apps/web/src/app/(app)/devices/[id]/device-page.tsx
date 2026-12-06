@@ -79,7 +79,7 @@ export function DevicePage({ qr }: { qr?: string }) {
         empty="No repair recorded yet"
         columns={[
           { header: "Date", className: "whitespace-nowrap", cell: (r) => fmtDate(r.job.qcPassedAt ?? r.job.receivedAt) },
-          { header: "Ticket", className: "whitespace-nowrap", cell: (r) => <CellLink href={`/jobs/${r.job.id}`}>{r.job.number}</CellLink> },
+          { header: "Job", className: "whitespace-nowrap", cell: (r) => <CellLink href={`/jobs/${r.job.id}`}>{r.job.number}</CellLink> },
           { header: "Component", cell: (r) => r.component },
           { header: "Work done", cell: (r) => r.work },
           { header: "Technician", cell: (r) => r.job.assignee?.fullName ?? "—" },
@@ -127,7 +127,7 @@ export function DevicePage({ qr }: { qr?: string }) {
             rows={v.jobs.flatMap((j) => j.parts.map((p) => ({ ...p, job: j })))}
             rowKey={(p) => p.id}
             columns={[
-              { header: "Ticket", cell: (p) => <CellLink href={`/jobs/${p.job.id}`}>{p.job.number}</CellLink> },
+              { header: "Job", cell: (p) => <CellLink href={`/jobs/${p.job.id}`}>{p.job.number}</CellLink> },
               { header: "Part", cell: (p) => p.part.name },
               { header: "SKU", cell: (p) => p.part.sku },
               { header: "Qty", emphasis: true, cell: (p) => p.qty },

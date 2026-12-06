@@ -1,11 +1,17 @@
-import type { Metadata } from "next";
-import { ReceivePage } from "./receive-page";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "Receive device" };
+// Receiving devices moved to orders (2026-12-06): one order holds every item a customer sent.
+// Old links and bookmarks land on the new form with the same customer and site picked.
 
-// Content waits for the signed-in user (loaded in the browser), so it cannot be instant. See (app)/layout.tsx.
+// Nothing is drawn here (it only redirects), so there is no instant navigation to check.
 export const instant = false;
 
-export default function Page() {
-  return <ReceivePage />;
+export default async function Page({ searchParams }: { searchParams: Promise<{ [key: string]: string | string[] | undefined }> }) {
+  const sp = await searchParams;
+  const keep = new URLSearchParams();
+  for (const k of ["customer", "site"]) {
+    const v = sp[k];
+    if (typeof v === "string") keep.set(k, v);
+  }
+  redirect(`/orders/new${keep.size ? `?${keep}` : ""}`);
 }

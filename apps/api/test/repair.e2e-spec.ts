@@ -31,8 +31,10 @@ describe('Repair workflow, stock and device history (e2e)', () => {
 
   const tag = Date.now();
   const jobs: string[] = [];
+  const orderOf = async (jobId: string) => (await owner.job.findUniqueOrThrow({ where: { id: jobId }, select: { orderId: true } })).orderId;
   let bangkok: string, customer: string, part: string, stockBefore: number;
   let counter: { companyId: string; key: string; value: number } | null = null;
+  let orderCounter: { companyId: string; key: string; value: number } | null = null;
   let chonburi: string, chonburiBefore = 0;
   const started = new Date();
   const qty = async () => (await owner.siteStock.findUnique({ where: { siteId_partId: { siteId: bangkok, partId: part } } }))?.qty ?? 0;
@@ -57,16 +59,19 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     chonburiBefore = (await owner.siteStock.findUnique({ where: { siteId_partId: { siteId: chonburi, partId: part } } }))?.qty ?? 0;
     const companyId = (await owner.site.findUniqueOrThrow({ where: { id: bangkok } })).companyId;
     counter = await owner.counter.findFirst({ where: { companyId, key: `job:${new Date().getFullYear()}` } });
+    orderCounter = await owner.counter.findFirst({ where: { companyId, key: `order:${new Date().getFullYear()}` } });
   });
 
   afterAll(async () => {
-    const devices = (await owner.job.findMany({ where: { id: { in: jobs } }, select: { deviceId: true } })).map((j) => j.deviceId);
+    const made = await owner.job.findMany({ where: { id: { in: jobs } }, select: { deviceId: true, orderId: true } });
+    const devices = made.map((j) => j.deviceId);
+    const orders = [...new Set(made.map((j) => j.orderId))];
     // The stock ledger is append-only (trigger). Lift it only to remove this test's own rows, in one transaction.
     await owner.$transaction(async (tx) => {
       await tx.$executeRaw`ALTER TABLE stock_movements DISABLE TRIGGER stock_movements_append_only`;
-      await tx.jobPayment.deleteMany({ where: { invoice: { jobId: { in: jobs } } } });
-      await tx.jobInvoiceLine.deleteMany({ where: { invoice: { jobId: { in: jobs } } } });
-      await tx.jobInvoice.deleteMany({ where: { jobId: { in: jobs } } });
+      await tx.jobPayment.deleteMany({ where: { invoice: { orderId: { in: orders } } } });
+      await tx.jobInvoiceLine.deleteMany({ where: { invoice: { orderId: { in: orders } } } });
+      await tx.jobInvoice.deleteMany({ where: { orderId: { in: orders } } });
       await tx.partRequest.deleteMany({ where: { jobId: { in: jobs } } });
       await tx.jobPart.deleteMany({ where: { jobId: { in: jobs } } });
       await tx.jobTest.deleteMany({ where: { jobId: { in: jobs } } });
@@ -77,11 +82,13 @@ describe('Repair workflow, stock and device history (e2e)', () => {
       await tx.stockMovement.deleteMany({ where: { OR: [{ jobId: { in: jobs } }, { reason: { contains: String(tag) } }, { reason: { startsWith: 'Transfer' }, createdAt: { gte: started }, partId: part }] } });
       await tx.siteStock.upsert({ where: { siteId_partId: { siteId: chonburi, partId: part } }, update: { qty: chonburiBefore }, create: { companyId: counter!.companyId, siteId: chonburi, partId: part, qty: chonburiBefore } });
       await tx.job.deleteMany({ where: { id: { in: jobs } } });
+      await tx.repairOrder.deleteMany({ where: { id: { in: orders } } });
       await tx.device.deleteMany({ where: { id: { in: devices } } });
       await tx.siteStock.update({ where: { siteId_partId: { siteId: bangkok, partId: part } }, data: { qty: stockBefore } });
       await tx.$executeRaw`ALTER TABLE stock_movements ENABLE TRIGGER stock_movements_append_only`;
       // Give back the job numbers this file used, so the demo keeps numbering in order.
       if (counter) await tx.counter.update({ where: { companyId_key: { companyId: counter.companyId, key: counter.key } }, data: { value: counter.value } });
+      if (orderCounter) await tx.counter.update({ where: { companyId_key: { companyId: orderCounter.companyId, key: orderCounter.key } }, data: { value: orderCounter.value } });
     });
     await owner.$disconnect();
     await app.close();
@@ -289,32 +296,113 @@ describe('Repair workflow, stock and device history (e2e)', () => {
 
   it('bills the customer with tax, records payments and refuses overpayment', async () => {
     const id = jobs[0];
-    const body = { lines: [{ kind: 'labor', description: 'Repair labor', qty: 1, unitPriceCents: 150_000 }, { kind: 'other', description: 'Cleaning', qty: 2, unitPriceCents: 25_000 }] };
-    await post(TECH, `/jobs/${id}/invoice`, body).expect(403);
-    const inv = (await post(ADMIN, `/jobs/${id}/invoice`, body).expect(201)).body;
+    const order = await orderOf(id);
+    const body = { lines: [{ kind: 'labor', description: 'Repair labor', qty: 1, unitPriceCents: 150_000, jobId: id }, { kind: 'other', description: 'Cleaning', qty: 2, unitPriceCents: 25_000 }] };
+    await post(TECH, `/orders/${order}/invoice`, body).expect(403);
+    const inv = (await post(ADMIN, `/orders/${order}/invoice`, body).expect(201)).body;
     expect(inv.number).toMatch(/^RI-\d{4}-\d{4}$/);
-    expect((await post(ADMIN, `/jobs/${id}/invoice`, body).expect(409)).body.code).toBe('INVOICE_EXISTS');
+    expect((await post(ADMIN, `/orders/${order}/invoice`, body).expect(409)).body.code).toBe('INVOICE_EXISTS');
     const full = (await get(ADMIN, `/job-invoices/${inv.id}`).expect(200)).body;
-    expect(full).toMatchObject({ subtotalCents: 200_000, taxCents: 14_000, totalCents: 214_000, status: 'unpaid' }); // Siam Hash: 7%
+    expect(full).toMatchObject({ subtotalCents: 200_000, taxCents: 14_000, totalCents: 214_000, status: 'unpaid', order: { id: order } }); // Siam Hash: 7%
+    expect(full.lines.map((l: { jobId: string | null }) => l.jobId)).toEqual([id, null]);
     await post(ADMIN, `/job-invoices/${inv.id}/payments`, { amountCents: 300_000, method: 'cash' }).expect(409);
     expect((await post(ADMIN, `/job-invoices/${inv.id}/payments`, { amountCents: 100_000, method: 'cash' }).expect(201)).body.status).toBe('partial');
     await post(ADMIN, `/job-invoices/${inv.id}/void`, { reason: 'test' }).expect(409); // has a payment
+    // Lines can still change after a payment, but never to less than what was paid.
+    const less = { lines: [{ kind: 'labor', description: 'Repair labor', qty: 1, unitPriceCents: 50_000 }] };
+    expect((await patch(ADMIN, `/job-invoices/${inv.id}`, less).expect(409)).body.code).toBe('BELOW_PAID');
+    expect((await patch(ADMIN, `/job-invoices/${inv.id}`, body).expect(200)).body).toMatchObject({ totalCents: 214_000, status: 'partial' });
     expect((await post(ADMIN, `/job-invoices/${inv.id}/payments`, { amountCents: 114_000, method: 'bank_transfer', reference: 'KB 1' }).expect(201)).body.status).toBe('paid');
     expect((await get(ADMIN, `/jobs/${id}`).expect(200)).body.invoice).toMatchObject({ status: 'paid', paidCents: 214_000 });
+    expect((await get(TECH, `/jobs/${id}`).expect(200)).body.invoice).toBeNull(); // amounts are for the people who bill
     await get(MANAGER, `/job-invoices/${inv.id}`).expect(404); // not the manager's site
   });
 
-  it('a voided invoice stays on record and the job can be billed again', async () => {
+  it('a voided invoice stays on record and the order can be billed again', async () => {
     const id = jobs[1];
+    const order = await orderOf(id);
     const body = { lines: [{ kind: 'labor', description: 'Repair labor', qty: 1, unitPriceCents: 10_000 }] };
-    const first = (await post(ADMIN, `/jobs/${id}/invoice`, body).expect(201)).body;
+    const first = (await post(ADMIN, `/orders/${order}/invoice`, body).expect(201)).body;
     await post(ADMIN, `/job-invoices/${first.id}/void`, { reason: 'Wrong price' }).expect(201);
     expect((await get(ADMIN, `/jobs/${id}`).expect(200)).body.invoice).toBeNull();
-    const second = (await post(ADMIN, `/jobs/${id}/invoice`, body).expect(201)).body;
+    const second = (await post(ADMIN, `/orders/${order}/invoice`, body).expect(201)).body;
     expect(second.number).not.toBe(first.number);
     expect((await get(ADMIN, `/jobs/${id}`).expect(200)).body.invoice).toMatchObject({ id: second.id, status: 'unpaid' });
     expect((await get(ADMIN, `/job-invoices/${first.id}`).expect(200)).body.status).toBe('void');
-    expect((await post(ADMIN, `/jobs/${id}/invoice`, body).expect(409)).body.code).toBe('INVOICE_EXISTS');
+    expect((await post(ADMIN, `/orders/${order}/invoice`, body).expect(409)).body.code).toBe('INVOICE_EXISTS');
+    const detail = (await get(ADMIN, `/orders/${order}`).expect(200)).body;
+    expect(detail.invoice.id).toBe(second.id);
+    expect(detail.voidedInvoices.map((i: { id: string }) => i.id)).toEqual([first.id]);
+  });
+
+  it('one order holds several items, is billed once and goes back together', async () => {
+    const item = (serialNo: string, extra: object = {}) => ({ kind: 'hashboard', model: 'S19 Pro hashboard', serialNo, reportedFault: 'Dead chain', ...extra });
+    const body = { customerId: customer, siteId: bangkok, note: 'Pick up on Friday', items: [item(`ORD-${tag}-1`), item(`ORD-${tag}-2`), item(`ORD-${tag}-3`)] };
+    await post(TECH, '/orders', body).expect(403);
+    await post(MANAGER, '/orders', body).expect(403); // not the manager's site
+    expect((await post(ADMIN, '/orders', { ...body, items: [] }).expect(400)).body.code).toBe('VALIDATION_FAILED');
+    expect((await post(ADMIN, '/orders', { ...body, items: [item(`ORD-${tag}-1`), item(`ord-${tag}-1`)] }).expect(409)).body).toMatchObject({ code: 'DUPLICATE_ITEM', details: { item: 1 } });
+    // One item already in repair stops the whole order: nothing is half received.
+    const clash = (await post(ADMIN, '/orders', { ...body, items: [item(`ORD-${tag}-9`), { ...item(`T-${tag}-2`), kind: 'miner' }] }).expect(409)).body;
+    expect(clash).toMatchObject({ code: 'DEVICE_IN_REPAIR', details: { item: 1 } });
+    expect(await owner.device.count({ where: { serialNo: `ORD-${tag}-9` } })).toBe(0);
+
+    const order = (await post(ADMIN, '/orders', body).expect(201)).body as { id: string; number: string; items: Array<{ id: string; number: string }> };
+    jobs.push(...order.items.map((j) => j.id));
+    expect(order.number).toMatch(/^RO-\d{4}-\d{4,}$/);
+    expect(order.items).toHaveLength(3);
+    const [a, b, c] = order.items.map((j) => j.id);
+    expect((await get(ADMIN, `/jobs/${a}`).expect(200)).body.order).toEqual({ id: order.id, number: order.number, items: 3 });
+    expect((await get(ADMIN, `/orders?q=ORD-${tag}-2`).expect(200)).body.items).toMatchObject([{ id: order.id, items: 3, finished: 0, status: 'in_progress', invoice: null }]);
+    await get(TECH, `/orders/${order.id}`).expect(403);
+    await get(MANAGER, `/orders/${order.id}`).expect(404);
+    await get(OTHER, `/orders/${order.id}`).expect(404);
+
+    // A fourth board turns up later.
+    const late = (await post(ADMIN, `/orders/${order.id}/items`, item(`ORD-${tag}-4`)).expect(201)).body;
+    jobs.push(late.id);
+    expect((await get(ADMIN, `/orders/${order.id}`).expect(200)).body.items).toHaveLength(4);
+
+    // Two finish, one cannot be repaired, one is still on the bench.
+    for (const id of [a, b, c]) await post(TECH, `/jobs/${id}/transition`, { to: 'in_repair' }).expect(201);
+    await post(TECH, `/jobs/${a}/transition`, { to: 'qc_passed' }).expect(201);
+    await post(TECH, `/jobs/${b}/transition`, { to: 'qc_passed' }).expect(201);
+    await post(TECH, `/jobs/${c}/transition`, { to: 'unrepairable', reason: 'Burnt' }).expect(201);
+    let detail = (await get(ADMIN, `/orders/${order.id}`).expect(200)).body;
+    expect(detail).toMatchObject({ status: 'in_progress', note: 'Pick up on Friday', invoice: null, can: { addItem: true, bill: true } });
+
+    // One invoice for the order; each line says which item it is for. A line cannot point outside the order.
+    const lines = [{ kind: 'labor', description: 'Hashboard repair', qty: 1, unitPriceCents: 100_000, jobId: a }, { kind: 'labor', description: 'Hashboard repair', qty: 1, unitPriceCents: 100_000, jobId: b }];
+    await post(ADMIN, `/orders/${order.id}/invoice`, { lines: [{ ...lines[0], jobId: jobs[0] }] }).expect(403);
+    const inv = (await post(ADMIN, `/orders/${order.id}/invoice`, { lines }).expect(201)).body;
+    const full = (await get(ADMIN, `/job-invoices/${inv.id}`).expect(200)).body;
+    expect(full).toMatchObject({ subtotalCents: 200_000, order: { number: order.number } });
+    expect(full.items).toHaveLength(4);
+    detail = (await get(ADMIN, `/orders/${order.id}`).expect(200)).body;
+    expect(detail.items.map((i: { billedCents: number | null }) => i.billedCents)).toEqual([100_000, 100_000, null, null]);
+
+    // Everything that is finished goes back in one step; the item on the bench stays.
+    expect((await post(ADMIN, `/orders/${order.id}/return`, { jobIds: [late.id] }).expect(409)).body.code).toBe('NOT_READY');
+    expect((await post(ADMIN, `/orders/${order.id}/return`).expect(201)).body.returned).toHaveLength(3);
+    detail = (await get(ADMIN, `/orders/${order.id}`).expect(200)).body;
+    expect(detail.items.map((i: { status: string }) => i.status)).toEqual(['dispatched', 'dispatched', 'dispatched', 'todo']);
+    expect(detail.status).toBe('in_progress');
+    expect((await post(ADMIN, `/orders/${order.id}/return`).expect(409)).body.code).toBe('NOTHING_READY');
+
+    // The last item is finished after the customer paid part: it is added to the same invoice.
+    await post(ADMIN, `/job-invoices/${inv.id}/payments`, { amountCents: 214_000, method: 'cash' }).expect(201);
+    await post(TECH, `/jobs/${late.id}/transition`, { to: 'in_repair' }).expect(201);
+    await post(TECH, `/jobs/${late.id}/transition`, { to: 'qc_passed' }).expect(201);
+    expect((await get(ADMIN, `/orders?status=ready&q=${order.number}`).expect(200)).body.items).toHaveLength(1);
+    const more = [...lines, { kind: 'labor', description: 'Hashboard repair', qty: 1, unitPriceCents: 100_000, jobId: late.id }];
+    expect((await patch(ADMIN, `/job-invoices/${inv.id}`, { lines: more }).expect(200)).body).toMatchObject({ totalCents: 321_000, status: 'partial' });
+    expect((await get(ADMIN, `/orders?unpaid=true&q=${order.number}`).expect(200)).body.items).toHaveLength(1);
+    await post(ADMIN, `/orders/${order.id}/return`).expect(201);
+    expect((await get(ADMIN, `/orders/${order.id}`).expect(200)).body).toMatchObject({ status: 'returned', can: { addItem: false } });
+    expect((await post(ADMIN, `/orders/${order.id}/items`, item(`ORD-${tag}-5`)).expect(409)).body.code).toBe('ORDER_RETURNED');
+    // Device history shows what each item cost on the shared invoice.
+    const found = (await get(ADMIN, `/devices/search?serial=ORD-${tag}-1`).expect(200)).body;
+    expect(found[0].jobs[0].invoice).toMatchObject({ totalCents: 100_000, status: 'partial' });
   });
 
   it('stock in and adjust need the right role; adjust needs a reason', async () => {

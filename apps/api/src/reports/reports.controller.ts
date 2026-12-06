@@ -6,7 +6,7 @@ import { parse } from '../common/http.js';
 import { periods, RangeQuery, rangeBuckets } from '../common/periods.js';
 import { CurrentUser, Roles } from '../auth/decorators.js';
 import type { AuthUser } from '../auth/auth-user.js';
-import { jobScope } from '../auth/scope.js';
+import { jobScope, orderScope } from '../auth/scope.js';
 
 // Company reports (prototype "Reports"; design doc: GET /reports/turnaround · /reports/parts-usage ·
 // /reports/jobs-by-technician · ?format=csv). Every number stays inside what the user may see.
@@ -49,7 +49,7 @@ export class ReportsController {
         select: { status: true, assignee: { select: { id: true, fullName: true } } },
       }),
       seesMoney
-        ? db.jobPayment.findMany({ where: { status: 'confirmed', paidAt: inRange, invoice: { job: jobScope(me) } }, select: { amountCents: true, paidAt: true, invoice: { select: { currency: true } } } })
+        ? db.jobPayment.findMany({ where: { status: 'confirmed', paidAt: inRange, invoice: { order: orderScope(me) } }, select: { amountCents: true, paidAt: true, invoice: { select: { currency: true } } } })
         : Promise.resolve([]),
       db.stockMovement.findMany({
         where: { jobId: { not: null }, createdAt: inRange, ...(me.siteIds === null ? {} : { siteId: { in: me.siteIds } }) },

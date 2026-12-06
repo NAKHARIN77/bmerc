@@ -2,7 +2,7 @@
 
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
 import Link from "next/link";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { Icon, type IconName } from "./icons";
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(" ");
@@ -46,7 +46,7 @@ const ICON_RULES: Array<[RegExp, IconName]> = [
   [/^adjust/i, "pencil"],
   [/stock/i, "box"],
   [/^try again/i, "refresh"],
-  [/^(view|open|customer detail|technicians|bench board|technician job cards|all payments|pending payments)/i, "eye"],
+  [/^(view|open|customer detail|technicians|jobs by technician|all payments|pending payments)/i, "eye"],
   [/^(next|continue|skip|log in|go)/i, "arrowRight"],
 ];
 function withIcon(children: ReactNode, icon: IconName | false | undefined) {
@@ -131,6 +131,52 @@ export const Textarea = ({ className, ...rest }: TextareaHTMLAttributes<HTMLText
 export const Card = ({ className, children }: { className?: string; children: ReactNode }) => (
   <div className={cx("rounded-xl bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,.05)]", className)}>{children}</div>
 );
+
+/**
+ * A card that opens short: only its title and a one-line summary until someone clicks it.
+ * For the parts of a long page that are not needed on every visit. Pass `open` and `onToggle` to decide it yourself.
+ */
+export function FoldCard({ title, summary, startOpen = false, open, onToggle, className, children }: {
+  title: string;
+  summary?: ReactNode;
+  startOpen?: boolean;
+  open?: boolean;
+  onToggle?: (open: boolean) => void;
+  className?: string;
+  children: ReactNode;
+}) {
+  const [own, setOwn] = useState(startOpen);
+  const id = useId();
+  const isOpen = open ?? own;
+  return (
+    <Card className={cx("!p-0", className)}>
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        aria-controls={id}
+        onClick={() => {
+          setOwn(!isOpen);
+          onToggle?.(!isOpen);
+        }}
+        className="flex w-full items-center justify-between gap-3 rounded-xl px-5 py-4 text-left hover:bg-field/50"
+      >
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <b className="text-base text-ink">{title}</b>
+          {summary && <span className="text-sm text-muted">{summary}</span>}
+        </span>
+        <span className="flex flex-none items-center gap-1 text-sm font-semibold text-info">
+          {isOpen ? "Hide" : "Show"}
+          <Icon name="chevronDown" size={16} className={cx("transition-transform", isOpen && "rotate-180")} />
+        </span>
+      </button>
+      {isOpen && (
+        <div id={id} className="px-5 pb-5">
+          {children}
+        </div>
+      )}
+    </Card>
+  );
+}
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
   return (

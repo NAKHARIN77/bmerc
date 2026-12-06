@@ -25,7 +25,7 @@ export function Dashboard() {
   const { me, can } = useSession();
   const router = useRouter();
   const bench = can("head_technician", "technician");
-  // Technicians start on their bench board (the prototype's technician app has no dashboard).
+  // Technicians start on the job board (the prototype's technician app has no dashboard).
   useEffect(() => {
     if (bench) router.replace("/board");
   }, [bench, router]);
@@ -39,7 +39,7 @@ export function Dashboard() {
         title="Overview"
         subtitle="Your repair center at a glance"
         actions={
-          can("company_admin", "site_manager") ? <ButtonLink href="/jobs/new">+ New ticket</ButtonLink> : undefined
+          can("company_admin", "site_manager") ? <ButtonLink href="/orders/new">+ New order</ButtonLink> : undefined
         }
       />
       {can("company_admin") && <SetupReminder />}

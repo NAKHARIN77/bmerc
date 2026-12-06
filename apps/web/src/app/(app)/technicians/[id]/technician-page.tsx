@@ -50,7 +50,7 @@ export function TechnicianPage() {
         onRowClick={(j) => router.push(`/jobs/${j.id}`)}
         empty="No jobs assigned"
         columns={[
-          { header: "Ticket", className: "whitespace-nowrap", cell: (j) => <CellLink href={`/jobs/${j.id}`}>{j.number}</CellLink> },
+          { header: "Job", className: "whitespace-nowrap", cell: (j) => <CellLink href={`/jobs/${j.id}`}>{j.number}</CellLink> },
           { header: "Device", cell: (j) => j.device.model },
           { header: "Task", cell: (j) => j.workNote || j.reportedFault || "—" },
           { header: "Status", cell: (j) => <StatusChip status={j.status} /> },

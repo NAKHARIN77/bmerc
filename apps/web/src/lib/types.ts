@@ -76,9 +76,85 @@ export interface Usage {
   creditWeights: CreditWeights;
 }
 
+/** Where an order stands, read from its items. */
+export type OrderStatus = "in_progress" | "ready" | "returned";
+export type RepairInvoiceStatus = "unpaid" | "partial" | "paid" | "void";
+/** The short invoice facts shown on orders and jobs. */
+export interface InvoiceBrief {
+  id: string;
+  number: string;
+  status: RepairInvoiceStatus;
+  currency: string;
+  totalCents: number;
+  paidCents: number;
+}
+
+/** One row of GET /orders: what a customer sent in at one time. */
+export interface OrderRow {
+  id: string;
+  number: string;
+  receivedAt: string;
+  status: OrderStatus;
+  customer: { id: string; name: string };
+  site: { id: string; name: string };
+  /** How many items are in the order, and how many of them are off the bench (passed QC, cannot repair or returned). */
+  items: number;
+  finished: number;
+  models: string[];
+  /** Null for head technicians, and when the order is not billed yet. */
+  invoice: InvoiceBrief | null;
+}
+
+export interface OrderSummary {
+  total: number;
+  inProgress: number;
+  ready: number;
+  returned: number;
+  unpaid: number;
+}
+
+/** One device in an order. It is a job of its own on the bench. */
+export interface OrderItem {
+  id: string;
+  number: string;
+  status: JobStatus;
+  priority: JobPriority;
+  reportedFault: string | null;
+  unrepairableReason: string | null;
+  receivedAt: string;
+  qcPassedAt: string | null;
+  dispatchedAt: string | null;
+  device: { id: string; kind: DeviceKind; model: string; serialNo: string; qrCode: string | null };
+  assignee: { id: string; fullName: string } | null;
+  parts: Array<{ id: string; qty: number; part: { name: string; sku: string } }>;
+  /** False when the item is outside what this user may open (another team's job). */
+  canOpen: boolean;
+  canReturn: boolean;
+  /** What the current invoice charges for this item, before tax. Null when it is not on the invoice. */
+  billedCents: number | null;
+}
+
+/** GET /orders/:id */
+export interface OrderDetail {
+  id: string;
+  number: string;
+  note: string | null;
+  receivedAt: string;
+  createdBy: string | null;
+  status: OrderStatus;
+  customer: { id: string; name: string; contactName: string | null; email: string | null; phone: string | null; country: string | null } & ShippingAddress;
+  site: { id: string; name: string };
+  items: OrderItem[];
+  invoice: InvoiceBrief | null;
+  voidedInvoices: InvoiceBrief[];
+  can: { addItem: boolean; bill: boolean; editNote: boolean };
+}
+
 export interface JobRow {
   id: string;
   number: string;
+  /** The order this item came in with. */
+  order: { id: string; number: string };
   status: JobStatus;
   priority: JobPriority;
   workType: WorkType;
@@ -111,7 +187,10 @@ export interface JobDetail extends Omit<JobRow, "tests" | "qrPrintLogs"> {
   customer: { id: string; name: string; contactName: string | null; email: string | null; phone: string | null } & ShippingAddress;
   events: Array<{ id: string; fromStatus: JobStatus | null; toStatus: JobStatus; actorId: string | null; by: string | null; note: string | null; createdAt: string }>;
   can: { assign: boolean; work: boolean; dispatch: boolean; parts: boolean; requestParts: boolean; bill: boolean };
-  invoice: { id: string; number: string; status: "unpaid" | "partial" | "paid" | "void"; currency: string; totalCents: number; paidCents: number } | null;
+  /** The order this item came in with, and how many items it holds. */
+  order: { id: string; number: string; items: number };
+  /** The order's invoice. Null when not billed yet, and for people who do not bill. */
+  invoice: InvoiceBrief | null;
   tests: Array<{ id: string; testedOn: string; testedBy: string | null; workDone: string | null; results: Record<TestItem, TestValue>; passed: boolean; createdAt: string }>;
   qrPrintLogs: Array<{ id: string; by: string | null; copies: number; printedAt: string }>;
   parts: Array<{ id: string; qty: number; part: { id: string; name: string; sku: string; unit: string } }>;
@@ -296,7 +375,7 @@ export interface SiteCustomer {
   }>;
 }
 
-/** Repair invoice from the company to its customer (GET /job-invoices/:id). */
+/** Repair invoice from the company to its customer: one per order (GET /job-invoices/:id). */
 export interface RepairInvoice {
   id: string;
   number: string;
@@ -310,16 +389,18 @@ export interface RepairInvoice {
   issuedAt: string;
   dueAt: string | null;
   note: string | null;
-  lines: Array<{ id: string; kind: "labor" | "part" | "other"; description: string; qty: number; unitPriceCents: number; amountCents: number; jobPartId: string | null }>;
+  /** jobId: the item in the order this line is for; null = a charge for the whole order. */
+  lines: Array<{ id: string; kind: "labor" | "part" | "other"; description: string; qty: number; unitPriceCents: number; amountCents: number; jobId: string | null; jobPartId: string | null }>;
   payments: Array<{ id: string; method: "bank_transfer" | "cash" | "other"; amountCents: number; paidAt: string; reference: string | null; status: string }>;
-  job: {
+  order: {
     id: string;
     number: string;
-    status: JobStatus;
+    receivedAt: string;
     site: { name: string; address: string | null };
-    device: { model: string; serialNo: string };
     customer: { name: string; contactName: string | null; email: string | null; phone: string | null };
   };
+  /** Every item in the order, billed or not. */
+  items: Array<{ id: string; number: string; status: JobStatus; device: { model: string; serialNo: string } }>;
   company: { name: string; legalName: string | null; taxId: string | null; billingAddress: string | null };
 }
 

@@ -75,7 +75,7 @@ export function TeamsPage() {
               },
             },
             {
-              header: "Ticket",
+              header: "Job",
               className: "whitespace-nowrap",
               cell: (j) => <CellLink href={`/jobs/${j.id}`}>{j.number}</CellLink>,
             },

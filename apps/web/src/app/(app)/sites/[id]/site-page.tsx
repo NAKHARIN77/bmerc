@@ -125,7 +125,7 @@ export function SitePage() {
             onRowClick={(j) => router.push(`/jobs/${j.id}`)}
             empty="No jobs at this site that you can see"
             columns={[
-              { header: "Ticket", className: "whitespace-nowrap", cell: (j) => <CellLink href={`/jobs/${j.id}`}>{j.number}</CellLink> },
+              { header: "Job", className: "whitespace-nowrap", cell: (j) => <CellLink href={`/jobs/${j.id}`}>{j.number}</CellLink> },
               { header: "Machine model", cell: (j) => j.device.model },
               { header: "Customer", cell: (j) => j.customer.name },
               { header: "Status", className: "whitespace-nowrap", cell: (j) => <StatusChip status={j.status} /> },

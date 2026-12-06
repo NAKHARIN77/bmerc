@@ -6,7 +6,7 @@ import { useApi } from "@/lib/use-api";
 import { qs, useDebounced } from "@/lib/use-debounced";
 import { fmtDateTime } from "@/lib/format";
 import type { BoardDesignSummary, ChipMap, ChipState, JobDetail } from "@/lib/types";
-import { Alert, Button, Card, Field, Input, Loading, Textarea } from "./ui";
+import { Alert, Button, Card, Field, FoldCard, Input, Loading, Textarea } from "./ui";
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(" ");
 
@@ -22,22 +22,17 @@ const TOOLS: Array<ChipState | "ok"> = ["bad", "replaced", "suspect", "ok"];
  * Chip maps of the hashboards worked on in this job. The board layouts come from the TAAS board design catalog;
  * the technician picks one per hashboard and taps chips to mark them bad, replaced or suspect.
  */
-export function ChipMapsCard({ job: j, onSaved }: { job: JobDetail; onSaved: () => void }) {
+export function ChipMapsCard({ job: j, onSaved, fold, startOpen }: { job: JobDetail; onSaved: () => void; fold?: boolean; startOpen?: boolean }) {
   const [adding, setAdding] = useState(false);
   const editable = j.can.work;
-  return (
-    <Card className="mt-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <b className="text-base">Chip maps</b>
-          <p className="mt-1 text-sm text-muted">Mark the ASIC chips on each hashboard. Board layouts come from the TAAS board catalog.</p>
-        </div>
-        {editable && !adding && (
-          <Button icon="plus" onClick={() => setAdding(true)}>
-            Add chip map
-          </Button>
-        )}
-      </div>
+  const hint = "Mark the ASIC chips on each hashboard. Board layouts come from the TAAS board catalog.";
+  const add = editable && !adding && (
+    <Button icon="plus" onClick={() => setAdding(true)}>
+      Add chip map
+    </Button>
+  );
+  const body = (
+    <>
       {adding && (
         <AddChipMap
           jobId={j.id}
@@ -55,6 +50,36 @@ export function ChipMapsCard({ job: j, onSaved }: { job: JobDetail; onSaved: () 
           <ChipMapEditor key={`${m.id}:${m.updatedAt}`} jobId={j.id} map={m} editable={editable} onSaved={onSaved} />
         ))}
       </div>
+    </>
+  );
+
+  // On the job page the card opens short: closed until the job has a chip map, unless `startOpen`.
+  if (fold) {
+    return (
+      <FoldCard
+        className="mt-4"
+        title="Chip maps"
+        summary={j.chipMaps.length ? `${j.chipMaps.length} ${j.chipMaps.length === 1 ? "hashboard" : "hashboards"}` : "None yet"}
+        startOpen={!!startOpen || j.chipMaps.length > 0}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted">{hint}</p>
+          {add}
+        </div>
+        {body}
+      </FoldCard>
+    );
+  }
+  return (
+    <Card className="mt-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <b className="text-base">Chip maps</b>
+          <p className="mt-1 text-sm text-muted">{hint}</p>
+        </div>
+        {add}
+      </div>
+      {body}
     </Card>
   );
 }

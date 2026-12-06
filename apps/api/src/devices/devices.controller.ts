@@ -49,7 +49,7 @@ export class DevicesController {
       }),
     ]);
     type Found = (typeof devices)[number];
-    const shape = ({ jobs, ...d }: Found, matchedBoard: string | null) => ({ ...d, matchedBoard, jobs: jobs.map(({ invoices, ...j }) => ({ ...j, invoice: invoices[0] ?? null })) });
+    const shape = ({ jobs, ...d }: Found, matchedBoard: string | null) => ({ ...d, matchedBoard, jobs: jobs.map(costOf) });
     const out = new Map<string, ReturnType<typeof shape>>();
     for (const d of devices) out.set(d.id, shape(d, null));
     for (const c of comps) {
@@ -120,8 +120,27 @@ const deviceSelect = {
     select: {
       id: true, number: true, status: true, receivedAt: true, reportedFault: true,
       parts: { select: { qty: true, part: { select: { name: true } } } },
-      // The job's current invoice (a voided one is replaced by a new one).
-      invoices: { where: { status: { not: 'void' as const } }, take: 1, select: { totalCents: true, paidCents: true, currency: true, status: true } },
+      // The order's current invoice (a voided one is replaced by a new one) and the lines on it for this job.
+      order: {
+        select: {
+          _count: { select: { jobs: true } },
+          invoices: { where: { status: { not: 'void' as const } }, take: 1, select: { totalCents: true, paidCents: true, currency: true, status: true } },
+        },
+      },
+      invoiceLines: { where: { invoice: { status: { not: 'void' as const } } }, select: { amountCents: true } },
     },
   },
 } as const;
+
+/**
+ * What a job cost the customer. The invoice belongs to the order: when the job is the only item, that is the
+ * invoice total; in an order with several items it is the lines for this job, before tax.
+ */
+function costOf<J extends { order: { _count: { jobs: number }; invoices: Array<{ totalCents: number; paidCents: number; currency: string; status: string }> }; invoiceLines: Array<{ amountCents: number }> }>(job: J) {
+  const { order, invoiceLines, ...j } = job;
+  const inv = order.invoices[0];
+  if (!inv) return { ...j, invoice: null };
+  if (order._count.jobs === 1) return { ...j, invoice: inv };
+  if (!invoiceLines.length) return { ...j, invoice: null };
+  return { ...j, invoice: { ...inv, totalCents: invoiceLines.reduce((a, l) => a + l.amountCents, 0) } };
+}
