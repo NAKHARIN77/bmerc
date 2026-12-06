@@ -108,6 +108,8 @@ const OWNER_NAV: Array<{ group: string; items: NavItem[] }> = [
     items: [
       { label: "Plans", href: "/platform/plans", icon: "doc", roles: "all" },
       { label: "Miner models", href: "/platform/models", icon: "box", roles: "all" },
+      // BMERC's own LINE, Facebook, Instagram… links for the home page footer.
+      { label: "Social links", href: "/platform/social-links", icon: "globe", roles: "all" },
       { label: "Audit log", href: "/platform/audit", icon: "list", roles: "all" },
     ],
   },

@@ -33,7 +33,10 @@ export class DevicesController {
     return d;
   }
 
-  /** Serial of a whole miner or a single board, including boards worked on inside a miner. */
+  /**
+   * Whatever number staff have in hand: the serial of a whole miner or a single board (boards worked on inside a miner
+   * too), a job number (TK-…), an order number (RO-…) or the device's QR code (BMERC-…).
+   */
   @Roles(...COMPANY_ROLES)
   @Get('search')
   async search(@CurrentUser() me: AuthUser, @Query() query: unknown) {
@@ -41,7 +44,17 @@ export class DevicesController {
     const db = this.db.tenant(me);
     const like = { contains: serial, mode: 'insensitive' as const };
     const [devices, comps] = await Promise.all([
-      db.device.findMany({ where: { serialNo: like }, select: deviceSelect, take: 20 }),
+      db.device.findMany({
+        where: {
+          OR: [
+            { serialNo: like },
+            { qrCode: { equals: serial, mode: 'insensitive' } },
+            { jobs: { some: { OR: [{ number: like }, { order: { number: like } }] } } },
+          ],
+        },
+        select: deviceSelect,
+        take: 20,
+      }),
       db.jobComponent.findMany({
         where: { OR: [{ serialNo: like }, { replacementSerialNo: like }] },
         select: { component: true, serialNo: true, replacementSerialNo: true, job: { select: { device: { select: deviceSelect } } } },

@@ -174,6 +174,16 @@ model BankAccount {
   @@map("bank_accounts")
 }
 
+/// Platform-wide settings kept as one row (id "main"). socialLinks: { line?, facebook?, … } → https links shown in
+/// the landing page footer; set by the platform owner.
+model PlatformSetting {
+  id          String   @id @default("main")
+  socialLinks Json     @default("{}") @map("social_links")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("platform_settings")
+}
+
 // A transfer slip a company uploaded for a plan invoice. Kept after a rejection, so the history stays.
 // Wallet details are copied, so a later change to the wallet list does not change what was paid into.
 model InvoiceSlip {

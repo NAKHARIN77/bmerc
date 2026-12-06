@@ -26,7 +26,7 @@ export function DevicesPage() {
     <>
       <PageHeader
         title="Device repair history"
-        subtitle="Look up every job by the serial of a miner or a single board. Boards repaired inside a miner show up too"
+        subtitle="Look up a device by its serial, a job or order number, or its QR code. Boards repaired inside a miner show up too"
         actions={
           <>
             {can("company_admin", "site_manager", "head_technician") && <ButtonLink href="/orders/new">+ New order</ButtonLink>}
@@ -41,7 +41,7 @@ export function DevicesPage() {
             setSerial(text.trim());
           }}
         >
-          <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Scan or type the serial of a miner or a board" aria-label="Serial number" autoFocus />
+          <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Serial, job (TK-…), order (RO-…) or QR code (BMERC-…)" aria-label="Serial, job, order or QR code" autoFocus />
           <Button type="submit" disabled={text.trim().length < 2}>
             Search
           </Button>
@@ -71,7 +71,7 @@ export function DevicesPage() {
             rows={found.data.flatMap((d) => d.jobs.map((j) => ({ ...j, device: d })))}
             rowKey={(j) => j.id}
             onRowClick={(j) => router.push(`/jobs/${j.id}`)}
-            empty="No device or board with this serial has been repaired here"
+            empty="Nothing found. Check the serial, job number, order number or QR code"
             columns={[
               { header: "Job", className: "whitespace-nowrap", cell: (j) => <CellLink href={`/jobs/${j.id}`}>{j.number}</CellLink> },
               { header: "Date", className: "whitespace-nowrap", cell: (j) => fmtDate(j.receivedAt) },

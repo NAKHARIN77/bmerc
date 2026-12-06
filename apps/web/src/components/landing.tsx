@@ -6,6 +6,7 @@ import { useApi } from "@/lib/use-api";
 import { openCookieSettings } from "@/lib/cookie-consent";
 import { LandingSupport } from "@/components/support-chat";
 import { Icon, type IconName } from "@/components/icons";
+import { SOCIAL_LABEL, SOCIAL_NETWORKS, SocialIcon, type SocialNetwork } from "@/components/social-icons";
 
 interface Plan {
   code: string;
@@ -61,6 +62,7 @@ const FAQ: Array<[string, string]> = [
 /** Public landing page: what BMERC does, how a repair flows through it, who uses it, and the plans. */
 export function Landing() {
   const plans = useApi<Plan[]>("/plans");
+  const social = useApi<Partial<Record<SocialNetwork, string>>>("/social-links");
   return (
     <div className="min-h-screen bg-page">
       <header className="sticky top-0 z-20 border-b border-line bg-white/95 backdrop-blur">
@@ -285,6 +287,7 @@ export function Landing() {
               <b className="text-lg text-white">BMERC</b>
             </div>
             <p className="mt-4 max-w-[340px] leading-relaxed">Bitcoin mining equipment repair center management, built for repair operations.</p>
+            <SocialRow links={social.data} />
           </div>
           <FootCol title="Product">
             <FootLink icon="grid" href="#features">
@@ -381,6 +384,30 @@ function BoardPreview() {
         <Icon name="camera" size={14} className="text-info" /> 3 repair photos added to TK-0146
       </div>
     </div>
+  );
+}
+
+/** BMERC's social pages, set by the platform owner (Social links). Nothing shows until at least one is set. */
+function SocialRow({ links }: { links?: Partial<Record<SocialNetwork, string>> }) {
+  const set = SOCIAL_NETWORKS.filter((n) => links?.[n]?.startsWith("https://"));
+  if (!set.length) return null;
+  return (
+    <ul className="mt-5 flex flex-wrap gap-2.5" aria-label="BMERC on social media">
+      {set.map((n) => (
+        <li key={n}>
+          <a
+            href={links![n]}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`BMERC on ${SOCIAL_LABEL[n]}`}
+            title={SOCIAL_LABEL[n]}
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white outline-none transition-colors hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-white/60"
+          >
+            <SocialIcon network={n} />
+          </a>
+        </li>
+      ))}
+    </ul>
   );
 }
 

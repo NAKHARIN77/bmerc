@@ -218,4 +218,19 @@ describe('Platform owner console (e2e)', () => {
     const w = (await get(OWNER, `/platform/report?from=${year}-11-01&to=${year}-11-30&group=week`).expect(200)).body;
     expect(w.series.length).toBeGreaterThanOrEqual(5);
   });
+  it('social links: the owner saves them, the home page reads them, bad links are refused, others cannot change them', async () => {
+    const put = (who: string, body: object) => http().put('/api/v1/platform/social-links').set(auth(who)).send(body);
+    const before = (await get(OWNER, '/platform/social-links').expect(200)).body as Record<string, string>;
+    try {
+      const saved = (await put(OWNER, { line: '@bmerc', facebook: 'facebook.com/bmerc', youtube: '' }).expect(200)).body;
+      expect(saved).toEqual({ line: 'https://line.me/R/ti/p/%40bmerc', facebook: 'https://facebook.com/bmerc' });
+      expect((await http().get('/api/v1/social-links').expect(200)).body).toEqual(saved); // public, no log-in
+      const bad = (await put(OWNER, { facebook: 'javascript:alert(1)', x: 'my page' }).expect(400)).body;
+      expect(bad.details.map((i: { path: string[] }) => i.path[0]).sort()).toEqual(['facebook', 'x']);
+      await put(ADMIN, { line: '@hack' }).expect(403);
+      expect((await http().get('/api/v1/social-links').expect(200)).body).toEqual(saved);
+    } finally {
+      await put(OWNER, before).expect(200);
+    }
+  });
 });
