@@ -197,6 +197,13 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     await get(OTHER, `/devices/by-qr/${qc.body.qrCode}`).expect(404);
     const hits = (await get(STOCK, `/devices/search?serial=HBN-${tag}`).expect(200)).body;
     expect(hits.map((h: { id: string }) => h.id)).toEqual([dev.id]);
+    // The same search takes the job number, the order number or the QR code (small letters too).
+    const j = (await get(ADMIN, `/jobs/${id}`).expect(200)).body as { number: string; order: { number: string } };
+    for (const q of [j.number, j.order.number, qc.body.qrCode.toLowerCase()]) {
+      const found = (await get(TECH, `/devices/search?serial=${encodeURIComponent(q)}`).expect(200)).body as Array<{ id: string }>;
+      expect(found.map((h) => h.id)).toContain(dev.id);
+    }
+    expect((await get(OTHER, `/devices/search?serial=${encodeURIComponent(j.number)}`).expect(200)).body.some((h: { id: string }) => h.id === dev.id)).toBe(false);
     const history = (await get(TECH, `/devices/${dev.id}/history`).expect(200)).body;
     expect(history.jobs[0].components[0].replacementSerialNo).toBe(`HBN-${tag}`);
   });
