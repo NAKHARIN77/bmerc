@@ -98,12 +98,12 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
     <>
       <PageHeader title="Choose a payment method" subtitle={`Invoice ${i.number} · ${i.plan?.name ?? ""} plan · ${money(i.totalCents, i.currency)}`} actions={back} />
       {replaced && i.status === "open" && (
-        <div className="mb-4 max-w-[720px]">
+        <div className="mb-4">
           <Alert tone="neutral">Your earlier unpaid plan invoice ({replaced}) was cancelled, so you only pay this one.</Alert>
         </div>
       )}
       {card.returned && i.status === "open" && (
-        <div className="mb-4 max-w-[720px]">
+        <div className="mb-4">
           <Alert tone="neutral">
             {card.waiting
               ? "Thank you. Stripe is confirming your card payment; this page updates by itself in a few seconds."
@@ -114,7 +114,7 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
       {i.status === "void" ? (
         <Alert tone="neutral">This invoice was cancelled. Choose a plan again on the subscription page.</Alert>
       ) : i.reported ? (
-        <Card className="max-w-[720px]">
+        <Card >
           <b className="text-base">Payment reported</b>
           <p className="mt-2 leading-relaxed text-muted">
             You reported this payment ({i.paymentRef}). BMERC checks it and confirms; the plan starts then. You do not need to do anything else.
@@ -129,12 +129,12 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
       ) : (
         <>
           {error && (
-            <div className="mb-4 max-w-[720px]">
+            <div className="mb-4">
               <Alert>{error}</Alert>
             </div>
           )}
           {stale && (
-            <div className="mb-4 flex max-w-[720px] flex-wrap items-center justify-between gap-3 rounded-lg bg-[#fff5e0] px-4 py-3 text-sm">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#fff5e0] px-4 py-3 text-sm">
               <span className="font-medium text-warn">The {i.plan?.name ?? ""} plan price has changed since this invoice was issued. Get an updated invoice to pay today&apos;s price.</span>
               <Button busy={refreshing} onClick={getUpdatedInvoice}>
                 Get updated invoice
@@ -168,7 +168,7 @@ function Pay({ i, reload }: { i: BillingInvoice; reload: () => void }) {
           {show === "wire" && bank && !stale && <WirePay i={i} bank={bank} onDone={reload} />}
         </>
       )}
-      <Card className="mt-4 max-w-[720px]">
+      <Card className="mt-4">
         <Facts
           items={[
             ["Invoice", i.number],

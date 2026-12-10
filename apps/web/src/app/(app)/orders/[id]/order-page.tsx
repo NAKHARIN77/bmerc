@@ -15,6 +15,7 @@ import { NoAccess } from "@/components/app-shell";
 import { useSession } from "@/lib/session";
 import { AddressBlock, CopyAddressButton } from "@/components/shipping-address";
 import { ItemFields, itemBody, newItem, sortErrors, type ItemDraft, type ItemErrors } from "@/components/order-item-fields";
+import { accessoriesText } from "@/components/accessories";
 import { InvoiceStatusChip, OrderStatusChip, itemsLabel, money } from "@/components/order-bits";
 import { Alert, Button, ButtonLink, Card, ErrorState, Loading, PageHeader, Textarea } from "@/components/ui";
 import { ShipmentForm, ShipmentVia, draftOf, emptyShipment, shipmentBody, type ShipmentDraft } from "@/components/shipment-bits";
@@ -256,6 +257,11 @@ function ItemRow({ item: it, index, currency, billing }: { item: OrderItem; inde
             </span>
           )}
         </div>
+        {it.accessories.length > 0 && (
+          <div className="mt-1 text-[13px] text-muted">
+            Accessories: <span className="text-ink">{accessoriesText(it.accessories)}</span>
+          </div>
+        )}
         <div className="mt-1 text-[13px] text-muted">
           Fault: <span className="text-ink">{it.reportedFault ?? "Not given"}</span>
           {it.unrepairableReason && <span className="text-danger"> · Reject: {it.unrepairableReason}</span>}

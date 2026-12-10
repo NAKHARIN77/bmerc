@@ -5,9 +5,11 @@ import { api, errorMessage } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { qs, useDebounced } from "@/lib/use-debounced";
 import { fmtDateTime } from "@/lib/format";
-import type { BoardDesignSummary, ChipMap, ChipState, JobDetail } from "@/lib/types";
-import { Alert, Button, Card, Field, FoldCard, Input, Loading, Textarea } from "./ui";
+import type { BoardDesignSummary, ChipMap, ChipPart, ChipState, JobDetail } from "@/lib/types";
+import { Alert, Button, Card, Field, FoldCard, Input, Loading, Select, Textarea } from "./ui";
 import { BoardHistoryNote, useBoardHistory } from "./board-history";
+import { PART_SLOT_LABEL } from "@bmerc/shared";
+import { PartLink, type Assembly } from "./assembly";
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(" ");
 
@@ -26,6 +28,9 @@ const TOOLS: Array<ChipState | "ok"> = ["bad", "replaced", "suspect", "ok"];
 export function ChipMapsCard({ job: j, onSaved, fold, startOpen }: { job: JobDetail; onSaved: () => void; fold?: boolean; startOpen?: boolean }) {
   const [adding, setAdding] = useState(false);
   const editable = j.can.work;
+  // Spare chips and how many are left at this site: replaced chips come out of stock as one of them.
+  const chipParts = useApi<ChipPart[]>(editable && j.chipMaps.length ? `/jobs/${j.id}/chip-parts` : null);
+  const takenBy = (mapId: string) => j.parts.filter((p) => p.chipMap?.id === mapId).reduce((n, p) => n + p.qty, 0);
   const hint = "Mark the ASIC chips on each hashboard. Board layouts come from the TAAS board catalog.";
   const add = editable && !adding && (
     <Button icon="plus" onClick={() => setAdding(true)}>
@@ -36,8 +41,7 @@ export function ChipMapsCard({ job: j, onSaved, fold, startOpen }: { job: JobDet
     <>
       {adding && (
         <AddChipMap
-          jobId={j.id}
-          defaultLabel={`Hashboard ${j.chipMaps.length + 1}`}
+          job={j}
           onCancel={() => setAdding(false)}
           onCreated={() => {
             setAdding(false);
@@ -48,7 +52,7 @@ export function ChipMapsCard({ job: j, onSaved, fold, startOpen }: { job: JobDet
       {j.chipMaps.length === 0 && !adding && <p className="mt-4 text-sm text-muted">No chip maps yet.</p>}
       <div className="mt-2 space-y-6">
         {j.chipMaps.map((m) => (
-          <ChipMapEditor key={`${m.id}:${m.updatedAt}`} jobId={j.id} map={m} editable={editable} onSaved={onSaved} />
+          <ChipMapEditor key={`${m.id}:${m.updatedAt}`} jobId={j.id} map={m} editable={editable} onSaved={onSaved} chipParts={chipParts.data} taken={takenBy(m.id)} />
         ))}
       </div>
     </>
@@ -85,14 +89,33 @@ export function ChipMapsCard({ job: j, onSaved, fold, startOpen }: { job: JobDet
   );
 }
 
-function AddChipMap({ jobId, defaultLabel, onCancel, onCreated }: { jobId: string; defaultLabel: string; onCancel: () => void; onCreated: () => void }) {
+const HB_SLOTS = ["hb1", "hb2", "hb3"] as const;
+type HbSlot = (typeof HB_SLOTS)[number];
+
+/**
+ * A new chip map. Which board it is for is never typed twice (owner's request 2026-12-11):
+ *  - a whole miner: pick the hashboard from its Parts inside; its serial comes from there. Only a slot whose serial
+ *    was not given at intake asks for it, once, and saves it to Parts inside too;
+ *  - a single hashboard: the job's own board;
+ *  - anything else: type or scan the board's serial.
+ */
+function AddChipMap({ job: j, onCancel, onCreated }: { job: JobDetail; onCancel: () => void; onCreated: () => void }) {
+  const jobId = j.id;
+  const miner = j.device.kind === "miner";
+  const lone = j.device.kind === "hashboard";
+  const assembly = useApi<Assembly>(miner ? `/jobs/${jobId}/assembly` : null);
+  const taken = new Set(j.chipMaps.map((m) => m.slot).filter(Boolean));
+  const free = HB_SLOTS.filter((s) => !taken.has(s));
+  const [slot, setSlot] = useState<HbSlot | "">(free[0] ?? "");
+  const inSlot = slot ? assembly.data?.slots.find((s) => s.slot === slot)?.part : undefined;
   const [search, setSearch] = useState("");
   const q = useDebounced(search.trim());
   const designs = useApi<BoardDesignSummary[]>(`/board-designs${qs({ q })}`);
   const [picked, setPicked] = useState<BoardDesignSummary | null>(null);
-  const [label, setLabel] = useState(defaultLabel);
+  const [label, setLabel] = useState(lone ? "Hashboard" : `Hashboard ${j.chipMaps.length + 1}`);
   const [serial, setSerial] = useState("");
-  const history = useBoardHistory(serial, jobId);
+  const known = lone ? j.device.serialNo : (inSlot?.serialNo ?? "");
+  const history = useBoardHistory(known || serial, jobId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -101,7 +124,8 @@ function AddChipMap({ jobId, defaultLabel, onCancel, onCreated }: { jobId: strin
     setBusy(true);
     setError(null);
     try {
-      await api(`/jobs/${jobId}/chip-maps`, { method: "POST", body: { designId: picked.id, label, boardSerialNo: serial || null } });
+      const body = miner && slot ? { designId: picked.id, slot, boardSerialNo: inSlot ? null : serial.trim() || null } : { designId: picked.id, label, boardSerialNo: lone ? null : serial.trim() || null };
+      await api(`/jobs/${jobId}/chip-maps`, { method: "POST", body });
       onCreated();
     } catch (e) {
       setError(errorMessage(e));
@@ -111,12 +135,44 @@ function AddChipMap({ jobId, defaultLabel, onCancel, onCreated }: { jobId: strin
 
   return (
     <div className="mt-4 rounded-lg border border-line p-4">
-      <div className="grid gap-x-4 sm:grid-cols-3">
-        <Field label="Find board">{(id) => <Input id={id} placeholder="Board name, e.g. S19" value={search} onChange={(e) => setSearch(e.target.value)} />}</Field>
-        <Field label="Label">{(id) => <Input id={id} value={label} maxLength={60} onChange={(e) => setLabel(e.target.value)} />}</Field>
-        <Field label="Board serial number" hint="Type or scan it: the board's repair history follows it from job to job.">
-          {(id) => <Input id={id} value={serial} maxLength={120} autoComplete="off" onChange={(e) => setSerial(e.target.value)} />}
-        </Field>
+      <div className="grid gap-x-4 sm:grid-cols-2">
+        {miner ? (
+          <Field label="Which hashboard" hint={free.length ? "From Parts inside: its serial comes from there." : "Every hashboard of this miner has a chip map."}>
+            {(id) => (
+              <Select id={id} value={slot} onChange={(e) => setSlot(e.target.value as HbSlot | "")}>
+                {free.map((s) => {
+                  const part = assembly.data?.slots.find((x) => x.slot === s)?.part;
+                  return (
+                    <option key={s} value={s}>
+                      {PART_SLOT_LABEL[s]} · {part ? `SN ${part.serialNo}` : "SN not recorded yet"}
+                    </option>
+                  );
+                })}
+              </Select>
+            )}
+          </Field>
+        ) : lone ? (
+          <Field label="Board">
+            {() => (
+              <p className="py-2 text-sm">
+                This job&apos;s hashboard · <PartLink serial={j.device.serialNo} />
+              </p>
+            )}
+          </Field>
+        ) : (
+          <Field label="Label">{(id) => <Input id={id} value={label} maxLength={60} onChange={(e) => setLabel(e.target.value)} />}</Field>
+        )}
+        {miner && slot && !inSlot && assembly.data && (
+          <Field label={`${PART_SLOT_LABEL[slot]} SN`} hint="Not given at intake. Type or scan it once: it is saved to Parts inside too.">
+            {(id) => <Input id={id} value={serial} maxLength={120} autoComplete="off" onChange={(e) => setSerial(e.target.value)} />}
+          </Field>
+        )}
+        {!miner && !lone && (
+          <Field label="Board serial number" hint="Type or scan it: the board's repair history follows it from job to job.">
+            {(id) => <Input id={id} value={serial} maxLength={120} autoComplete="off" onChange={(e) => setSerial(e.target.value)} />}
+          </Field>
+        )}
+        <Field label="Find board design">{(id) => <Input id={id} placeholder="Board name, e.g. S19" value={search} onChange={(e) => setSearch(e.target.value)} />}</Field>
       </div>
       <BoardHistoryNote h={history} before />
       {designs.error && <Alert>{errorMessage(designs.error)}</Alert>}
@@ -145,7 +201,7 @@ function AddChipMap({ jobId, defaultLabel, onCancel, onCreated }: { jobId: strin
         </div>
       )}
       <div className="mt-4 flex gap-2">
-        <Button onClick={() => void create()} busy={busy} disabled={!picked || !label.trim()}>
+        <Button onClick={() => void create()} busy={busy} disabled={!picked || (miner ? !slot : !label.trim())}>
           Create chip map
         </Button>
         <Button variant="secondary" onClick={onCancel} disabled={busy}>
@@ -156,14 +212,33 @@ function AddChipMap({ jobId, defaultLabel, onCancel, onCreated }: { jobId: strin
   );
 }
 
-function ChipMapEditor({ jobId, map, editable, onSaved }: { jobId: string; map: ChipMap; editable: boolean; onSaved: () => void }) {
+function ChipMapEditor({
+  jobId,
+  map,
+  editable,
+  onSaved,
+  chipParts,
+  taken,
+}: {
+  jobId: string;
+  map: ChipMap;
+  editable: boolean;
+  onSaved: () => void;
+  chipParts?: ChipPart[];
+  /** Chips this map has taken from stock so far. */
+  taken: number;
+}) {
   const [status, setStatus] = useState<Record<string, ChipState>>(map.chipStatus ?? {});
+  const [chipPartId, setChipPartId] = useState(map.chipPart?.id ?? "");
   const [note, setNote] = useState(map.note ?? "");
   const [serial, setSerial] = useState(map.boardSerialNo ?? "");
   const [tool, setTool] = useState<ChipState | "ok">("bad");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const dirty = JSON.stringify(status) !== JSON.stringify(map.chipStatus ?? {}) || note !== (map.note ?? "") || serial.trim() !== (map.boardSerialNo ?? "");
+  // A map on a known board takes its serial from the board's record: it is not typed here.
+  const serialFixed = !!map.boardDeviceId;
+  const partChanged = chipPartId !== (map.chipPart?.id ?? "");
+  const dirty = JSON.stringify(status) !== JSON.stringify(map.chipStatus ?? {}) || note !== (map.note ?? "") || (!serialFixed && serial.trim() !== (map.boardSerialNo ?? "")) || partChanged;
   const { grid, chips, tempSensors } = map.layout;
   const temps = new Map(tempSensors.map((t) => [`${t.col},${t.row}`, t.index]));
   // Earlier repairs of this board (other jobs): their replaced chips are outlined on the map, when drawn on the same
@@ -186,7 +261,10 @@ function ChipMapEditor({ jobId, map, editable, onSaved }: { jobId: string; map: 
     setBusy(true);
     setError(null);
     try {
-      await api(`/jobs/${jobId}/chip-maps/${map.id}`, { method: "PUT", body: { chipStatus: status, note: note || null, boardSerialNo: serial.trim() || null } });
+      await api(`/jobs/${jobId}/chip-maps/${map.id}`, {
+        method: "PUT",
+        body: { chipStatus: status, note: note || null, ...(serialFixed ? {} : { boardSerialNo: serial.trim() || null }), ...(partChanged ? { chipPartId: chipPartId || null } : {}) },
+      });
       onSaved();
     } catch (e) {
       setError(errorMessage(e));
@@ -227,6 +305,16 @@ function ChipMapEditor({ jobId, map, editable, onSaved }: { jobId: string; map: 
           ))}
         </div>
       </div>
+
+      <ChipStock
+        map={map}
+        editable={editable}
+        chipParts={chipParts}
+        chipPartId={chipPartId}
+        onChipPart={setChipPartId}
+        replaced={counts.replaced ?? 0}
+        taken={taken}
+      />
 
       <BoardHistoryNote h={history} before className="mt-3" />
       {earlier.size > 0 && (
@@ -288,10 +376,12 @@ function ChipMapEditor({ jobId, map, editable, onSaved }: { jobId: string; map: 
 
       {editable ? (
         <>
-          <div className="mt-2 max-w-xl">
-            <Field label="Board serial number" hint={map.boardSerialNo ? undefined : "Add it so this board's repair history follows it to its next repair."}>
-              {(id) => <Input id={id} value={serial} maxLength={120} autoComplete="off" onChange={(e) => setSerial(e.target.value)} />}
-            </Field>
+          <div className="mt-2">
+            {!serialFixed && (
+              <Field label="Board serial number" hint={map.boardSerialNo ? undefined : "Add it so this board's repair history follows it to its next repair."}>
+                {(id) => <Input id={id} value={serial} maxLength={120} autoComplete="off" onChange={(e) => setSerial(e.target.value)} />}
+              </Field>
+            )}
             <Field label="Note">{(id) => <Textarea id={id} value={note} maxLength={2000} placeholder="e.g. Reballed chip 12, replaced 40 and 41" onChange={(e) => setNote(e.target.value)} />}</Field>
           </div>
           {error && <Alert>{error}</Alert>}
@@ -300,7 +390,7 @@ function ChipMapEditor({ jobId, map, editable, onSaved }: { jobId: string; map: 
               Save chip map
             </Button>
             {dirty && (
-              <Button variant="secondary" onClick={() => { setStatus(map.chipStatus ?? {}); setNote(map.note ?? ""); setSerial(map.boardSerialNo ?? ""); }} disabled={busy}>
+              <Button variant="secondary" onClick={() => { setStatus(map.chipStatus ?? {}); setNote(map.note ?? ""); setSerial(map.boardSerialNo ?? ""); setChipPartId(map.chipPart?.id ?? ""); }} disabled={busy}>
                 Undo changes
               </Button>
             )}
@@ -313,5 +403,82 @@ function ChipMapEditor({ jobId, map, editable, onSaved }: { jobId: string; map: 
         map.note && <p className="mt-2 text-sm"><span className="text-muted">Note:</span> {map.note}</p>
       )}
     </section>
+  );
+}
+
+/**
+ * Where replaced chips come from (owner's request 2026-12-11): saving the map takes as many of the chosen spare chip
+ * from this site's stock as chips marked replaced, and puts back any that are cleared. No part request.
+ */
+function ChipStock({
+  map,
+  editable,
+  chipParts,
+  chipPartId,
+  onChipPart,
+  replaced,
+  taken,
+}: {
+  map: ChipMap;
+  editable: boolean;
+  chipParts?: ChipPart[];
+  chipPartId: string;
+  onChipPart: (id: string) => void;
+  replaced: number;
+  taken: number;
+}) {
+  if (!editable) {
+    return (
+      <p className="mt-3 text-sm text-muted">
+        {map.chipPart ? (
+          <>
+            Chips from stock: <b className="text-ink">{map.chipPart.name}</b> × {taken}
+          </>
+        ) : (
+          "Replaced chips are not taken from stock for this map."
+        )}
+      </p>
+    );
+  }
+  const options = [...(chipParts ?? [])];
+  if (map.chipPart && !options.some((p) => p.id === map.chipPart!.id)) options.unshift({ ...map.chipPart, left: 0, fits: false });
+  const chosen = options.find((p) => p.id === chipPartId);
+  const samePart = chipPartId === (map.chipPart?.id ?? "");
+  // What saving does to stock: the same chip moves by the difference; another chip returns all and takes all.
+  const take = chipPartId ? (samePart ? replaced - taken : replaced) : 0;
+  const back = samePart ? 0 : taken;
+  const short = chosen && take > chosen.left;
+  let effect: string;
+  if (!chipPartId) effect = back ? `Saving returns ${back} ${map.chipPart?.name ?? "chips"} to stock.` : "Replaced chips are not taken from stock.";
+  else if (take > 0) effect = `Saving takes ${take} more from stock${back ? ` and returns ${back} ${map.chipPart?.name}` : ""}.`;
+  else if (take < 0) effect = `Saving returns ${-take} to stock.`;
+  else effect = back ? `Saving returns ${back} ${map.chipPart?.name} to stock.` : "";
+
+  return (
+    <div className="mt-3 rounded-lg border border-line bg-white p-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <label htmlFor={`chip-part-${map.id}`} className="text-sm font-semibold text-ink">
+          Replaced chips come out of stock as
+        </label>
+        <Select id={`chip-part-${map.id}`} value={chipPartId} onChange={(e) => onChipPart(e.target.value)} className="min-w-0 flex-1 sm:max-w-sm">
+          <option value="">Not taken from stock</option>
+          {options.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name} · {p.left} left here{p.fits ? " · fits this model" : ""}
+            </option>
+          ))}
+        </Select>
+      </div>
+      <p className="mt-2 text-sm text-muted">
+        Taken from stock for this board: <b className="text-ink">{taken}</b>
+        {effect && <span className={short ? "font-semibold text-danger" : "text-ink"}> · {effect}</span>}
+        {short && <span className="font-semibold text-danger"> Only {chosen.left} left here.</span>}
+      </p>
+      {!chipPartId && chipParts && chipParts.length === 0 && (
+        <p className="mt-1 text-sm text-muted">
+          No spare chip is in Parts yet{map.layout.asicModel ? ` for ${map.layout.asicModel}` : ""}. Add one under Parts (category Chips) to take chips from stock.
+        </p>
+      )}
+    </div>
   );
 }

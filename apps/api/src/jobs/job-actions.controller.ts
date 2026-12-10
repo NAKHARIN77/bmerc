@@ -214,8 +214,10 @@ export class JobActionsController {
     const out = await this.db.tenantTx(me, async (tx) => {
       const job = await this.lockJob(tx, me, id);
       if (!canUseParts(me, job)) throw forbidden('You cannot change parts on this job');
-      const jp = await tx.jobPart.findFirst({ where: { id: parse(uuid, jpId), jobId: job.id }, select: { id: true, partId: true, qty: true } });
+      const jp = await tx.jobPart.findFirst({ where: { id: parse(uuid, jpId), jobId: job.id }, select: { id: true, partId: true, qty: true, chipMap: { select: { label: true } } } });
       if (!jp) throw notFound('Part on this job');
+      // Chips a chip map took follow the chips marked replaced on it (chip-stock.ts): they go back from there.
+      if (jp.chipMap) throw conflict('CHIP_MAP_PART', `These chips come from the chip map ${jp.chipMap.label}. Clear the replaced chips there to return them`);
       const m = await moveStock(tx, {
         companyId: me.companyId!, siteId: job.siteId, partId: jp.partId, type: 'in', delta: jp.qty, jobId: job.id, reason: `Returned from ${job.number}`, actorId: me.id,
       });

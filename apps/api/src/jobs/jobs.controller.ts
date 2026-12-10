@@ -11,6 +11,7 @@ import { LogView } from '../audit/log-view.js';
 import { JobStatus } from '../generated/prisma/enums.js';
 import { allowedActions } from './permissions.js';
 import { workTypeOf } from './work-type.js';
+import { canEditAccessories } from './accessories.controller.js';
 
 const JobsQuery = PageQuery.extend({
   status: z.enum(JobStatus).optional(),
@@ -28,7 +29,7 @@ const AssigneesQuery = z.object({ siteId: z.uuid() });
 const DONE: JobStatus[] = ['qc_passed', 'dispatched'];
 
 const listSelect = {
-  id: true, number: true, order: { select: { id: true, number: true } }, status: true, priority: true, workType: true, creditsCharged: true, reportedFault: true, workNote: true, receivedAt: true, updatedAt: true,
+  id: true, number: true, order: { select: { id: true, number: true } }, status: true, priority: true, workType: true, creditsCharged: true, reportedFault: true, accessories: true, workNote: true, receivedAt: true, updatedAt: true,
   device: { select: { id: true, kind: true, model: true, serialNo: true, qrCode: true } },
   customer: { select: { id: true, name: true } },
   site: { select: { id: true, name: true } },
@@ -172,7 +173,7 @@ export class JobsController {
         device: { select: { id: true, kind: true, model: true, serialNo: true, hashrateTh: true, qrCode: true, minerModel: { select: MINER_MODEL_SELECT } } },
         customer: { select: { id: true, name: true, contactName: true, email: true, phone: true, country: true, addressLine1: true, addressLine2: true, city: true, province: true, postalCode: true } },
         events: { select: { id: true, fromStatus: true, toStatus: true, actorId: true, note: true, createdAt: true }, orderBy: { id: 'asc' } },
-        parts: { select: { id: true, qty: true, part: { select: { id: true, name: true, sku: true, unit: true } } }, orderBy: { id: 'asc' } },
+        parts: { select: { id: true, qty: true, part: { select: { id: true, name: true, sku: true, unit: true } }, chipMap: { select: { id: true, label: true } } }, orderBy: { id: 'asc' } },
         components: { select: { id: true, component: true, serialNo: true, replacementSerialNo: true, workDone: true, result: true } },
         tests: { select: { id: true, testedOn: true, testedById: true, workDone: true, results: true, passed: true, createdAt: true }, orderBy: { createdAt: 'desc' } },
         qrPrintLogs: { select: { id: true, printedBy: true, copies: true, printedAt: true }, orderBy: { id: 'desc' } },
@@ -183,7 +184,7 @@ export class JobsController {
             invoices: { where: { status: { not: 'void' } }, take: 1, select: { id: true, number: true, status: true, currency: true, totalCents: true, paidCents: true } },
           },
         },
-        chipMaps: { select: { id: true, label: true, boardSerialNo: true, taasDesignId: true, designVersion: true, designName: true, layout: true, chipStatus: true, note: true, updatedAt: true }, orderBy: { createdAt: 'asc' } },
+        chipMaps: { select: { id: true, label: true, slot: true, boardDeviceId: true, boardSerialNo: true, taasDesignId: true, designVersion: true, designName: true, layout: true, chipStatus: true, note: true, updatedAt: true, chipPart: { select: { id: true, name: true, sku: true } } }, orderBy: { createdAt: 'asc' } },
       },
     });
     if (!job) throw notFound('Job');
@@ -209,7 +210,7 @@ export class JobsController {
       events: job.events.map((e) => ({ ...e, id: e.id.toString(), by: e.actorId ? (actors.get(e.actorId) ?? null) : null })),
       tests: job.tests.map(({ testedById, ...t }) => ({ ...t, testedBy: actors.get(testedById) ?? null })),
       qrPrintLogs: job.qrPrintLogs.map(({ printedBy, ...l }) => ({ ...l, id: l.id.toString(), by: actors.get(printedBy) ?? null })),
-      can: { ...allowedActions(me, { status: job.status, assigneeId, siteId }), bill },
+      can: { ...allowedActions(me, { status: job.status, assigneeId, siteId }), bill, accessories: canEditAccessories(me, job.status) },
     };
   }
 }

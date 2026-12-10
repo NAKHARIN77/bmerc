@@ -93,7 +93,7 @@ export const inputClass =
 export function Field({ label, error, hint, children }: { label: string; error?: string; hint?: ReactNode; children: (id: string) => ReactNode }) {
   const id = useId();
   return (
-    <div className="mb-4">
+    <div className="mb-4" data-field>
       <label htmlFor={id} className="mb-1.5 block text-xs font-medium text-muted">
         {label}
       </label>
@@ -468,7 +468,10 @@ export const SectionTitle = ({ children, className }: { children: ReactNode; cla
   <h2 className={cx("mb-3 text-base font-bold text-ink", className)}>{children}</h2>
 );
 
-/** Form page body: a white card, at most 720px wide, with Cancel + Save at the bottom right. */
+/**
+ * Form page body: a white card as wide as the page, with Cancel + Save at the bottom right. On wide screens the
+ * fields sit two to a row; anything else in the form (a section, a fieldset, a row of its own) takes the full width.
+ */
 export function FormCard({ children, error, cancelHref, submitLabel, busy, onSubmit }: {
   children: ReactNode;
   error?: string | null;
@@ -478,10 +481,10 @@ export function FormCard({ children, error, cancelHref, submitLabel, busy, onSub
   onSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
 }) {
   return (
-    <Card className="max-w-[720px]">
+    <Card>
       <form onSubmit={onSubmit} noValidate>
         {error && <Alert>{error}</Alert>}
-        {children}
+        <div className="grid gap-x-6 lg:grid-cols-2 [&>:not([data-field])]:col-span-full">{children}</div>
         <div className="mt-2 flex justify-end gap-2.5">
           <ButtonLink href={cancelHref} variant="secondary">
             Cancel

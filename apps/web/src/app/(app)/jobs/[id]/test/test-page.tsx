@@ -293,18 +293,21 @@ function Parts({ job: j, reload }: { job: JobDetail; reload: () => void }) {
           rowKey={(p) => p.id}
           empty="No parts used yet"
           columns={[
-            { header: "Part", cell: (p) => p.part.name },
+            { header: "Part", cell: (p) => (p.chipMap ? <>{p.part.name} <span className="text-xs text-muted">· chip map {p.chipMap.label}</span></> : p.part.name) },
             { header: "Qty", emphasis: true, cell: (p) => `${p.qty} ${p.part.unit}` },
             ...(j.can.parts
               ? [
                   {
                     header: "",
                     className: "text-right",
-                    cell: (p: JobDetail["parts"][number]) => (
-                      <Button variant="ghost" className="h-8" disabled={!!busy} onClick={() => run(p.id, () => api(`/jobs/${j.id}/parts/${p.id}`, { method: "DELETE" }))}>
-                        Return to stock
-                      </Button>
-                    ),
+                    cell: (p: JobDetail["parts"][number]) =>
+                      p.chipMap ? (
+                        <span className="text-xs text-muted">Clear on the chip map to return</span>
+                      ) : (
+                        <Button variant="ghost" className="h-8" disabled={!!busy} onClick={() => run(p.id, () => api(`/jobs/${j.id}/parts/${p.id}`, { method: "DELETE" }))}>
+                          Return to stock
+                        </Button>
+                      ),
                   },
                 ]
               : []),

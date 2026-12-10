@@ -8,7 +8,8 @@ import { useApi } from "@/lib/use-api";
 import { useSession } from "@/lib/session";
 import { addressLines } from "@/lib/address";
 import { fmtDate, fmtDateTime } from "@/lib/format";
-import type { OrderDetail, OrderItem } from "@/lib/types";
+import type { Accessory, OrderDetail, OrderItem } from "@/lib/types";
+import { accessoriesText } from "./accessories";
 import { NoAccess } from "@/components/app-shell";
 import { Button, ButtonLink, Card, ErrorState, Loading, PageHeader, Select } from "@/components/ui";
 
@@ -61,6 +62,21 @@ function Box({ label, children, className = "" }: { label: string; children: Rea
       <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">{label}</div>
       <div className="text-[13px] leading-relaxed text-ink">{children}</div>
     </div>
+  );
+}
+
+/** Accessories with a box to tick on paper: received (work order) or packed (delivery note). */
+function Checklist({ list }: { list: Accessory[] }) {
+  return (
+    <span className="inline-flex flex-wrap gap-x-3 gap-y-0.5">
+      {list.map((a) => (
+        <span key={a.name} className="whitespace-nowrap">
+          <span className="mr-1 inline-block h-3 w-3 translate-y-[1px] border border-ink/60" aria-hidden />
+          {a.name}
+          {a.qty > 1 ? ` × ${a.qty}` : ""}
+        </span>
+      ))}
+    </span>
   );
 }
 
@@ -197,6 +213,7 @@ function WorkOrderSummary({ o }: { o: OrderDetail }) {
               <td className="py-2 pr-2">
                 <b>{it.device.model}</b>
                 <div className="text-[11px] text-muted">{DEVICE_KIND_LABEL[it.device.kind]}</div>
+                {it.accessories.length > 0 && <div className="text-[11px]">With: {accessoriesText(it.accessories)}</div>}
               </td>
               <td className="py-2 pr-2 font-mono">{it.device.serialNo}</td>
               <td className="py-2 pr-2 whitespace-nowrap">{it.number}</td>
@@ -281,6 +298,9 @@ function WorkOrderSheet({ o, it, index }: { o: OrderDetail; it: OrderItem; index
         </Box>
       </div>
 
+      <Box label="Accessories received with it" className="mt-3">
+        {it.accessories.length ? <Checklist list={it.accessories} /> : "None"}
+      </Box>
       <Box label="Fault reported by the customer" className="mt-3 min-h-[70px]">
         {it.reportedFault ?? "Not given"}
       </Box>
@@ -418,6 +438,11 @@ export function DeliveryNotePage() {
                 <td className="py-2 pr-2">
                   <b>{it.device.model}</b>
                   <div className="text-[11px] text-muted">{DEVICE_KIND_LABEL[it.device.kind]}</div>
+                  {it.accessories.length > 0 && (
+                    <div className="mt-1 text-[11px]">
+                      Returned with it: <Checklist list={it.accessories} />
+                    </div>
+                  )}
                 </td>
                 <td className="py-2 pr-2 font-mono">{it.device.serialNo}</td>
                 <td className="py-2 pr-2">{it.number}</td>

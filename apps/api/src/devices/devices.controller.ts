@@ -9,8 +9,10 @@ import { CurrentUser, Roles } from '../auth/decorators.js';
 import { COMPANY_ROLES, type AuthUser } from '../auth/auth-user.js';
 import { LogView } from '../audit/log-view.js';
 import { PHOTO_ROLES, shapePhotos } from '../photos/photos.controller.js';
+import { partHistory } from './part-history.js';
 
 const SearchQuery = z.object({ serial: z.string().trim().min(2).max(120) });
+const HistoryQuery = z.object({ excludeJob: z.uuid().optional() });
 const QrCode = z.string().trim().toUpperCase().regex(/^BMERC-[A-Z0-9]{4,16}$/, 'Not a BMERC QR code');
 
 /**
@@ -88,13 +90,18 @@ export class DevicesController {
   @Roles(...COMPANY_ROLES)
   @LogView('device')
   @Get(':id/history')
-  async history(@CurrentUser() me: AuthUser, @Param('id') id: string) {
-    const d = await this.load(me, { id: parse(uuid, id) });
+  async history(@CurrentUser() me: AuthUser, @Param('id') id: string, @Query() query: unknown) {
+    const { excludeJob } = parse(HistoryQuery, query);
+    const d = await this.load(me, { id: parse(uuid, id) }, excludeJob);
     if (!d) throw notFound('Device');
     return d;
   }
 
-  private async load(me: AuthUser, where: { id: string } | { qrCode: string }) {
+  /**
+   * The device with its jobs (the QR label page reads these) and its full repair history: its own jobs and the
+   * jobs on miners it was inside (part-history.ts). `excludeJob`: leave out the job being worked on now.
+   */
+  private async load(me: AuthUser, where: { id: string } | { qrCode: string }, excludeJob?: string) {
     const d = await this.db.tenant(me).device.findFirst({
       where,
       select: {
@@ -120,7 +127,8 @@ export class DevicesController {
     const seePhotos = (PHOTO_ROLES as readonly string[]).includes(me.role ?? '');
     const db = this.db.tenant(me);
     const jobs = await Promise.all(d.jobs.map(async ({ photos, ...j }) => ({ ...j, photos: seePhotos ? await shapePhotos(db, me, photos, null) : [] })));
-    return { ...d, jobs };
+    const h = await partHistory(this.db, me, { devices: [d], serials: [d.serialNo], excludeJob });
+    return { ...d, jobs, ...h };
   }
 }
 

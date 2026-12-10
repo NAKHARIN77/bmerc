@@ -54,7 +54,7 @@ export function PartLink({ serial }: { serial: string }) {
   );
 }
 
-interface Assembly {
+export interface Assembly {
   slots: Array<{ slot: PartSlot; label: string; part: { id: string; serialNo: string; model: string; fittedAt: string } | null }>;
   canEdit: boolean;
 }

@@ -1,3 +1,4 @@
+import { AccessoriesController } from './accessories.controller.js';
 import { Module } from '@nestjs/common';
 import { JobsController } from './jobs.controller.js';
 import { JobActionsController } from './job-actions.controller.js';
@@ -7,5 +8,5 @@ import { OrdersController } from './orders.controller.js';
 import { AssemblyController } from './assembly.controller.js';
 import { TrackingModule } from '../tracking/tracking.module.js';
 
-@Module({ imports: [TrackingModule], controllers: [PartRequestsController, OrdersController, AssemblyController, JobsController, JobActionsController, JobBillingController] })
+@Module({ imports: [TrackingModule], controllers: [PartRequestsController, OrdersController, AssemblyController, AccessoriesController, JobsController, JobActionsController, JobBillingController] })
 export class JobsModule {}

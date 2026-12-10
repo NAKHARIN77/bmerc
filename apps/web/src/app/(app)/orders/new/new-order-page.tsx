@@ -112,7 +112,7 @@ function OrderForm({ customers, sites }: { customers: CustomerRow[]; sites: Site
           </ButtonLink>
         }
       />
-      <form onSubmit={submit} noValidate className="max-w-[860px]">
+      <form onSubmit={submit} noValidate >
         <Card className="mb-4">
           <b className="mb-3 block text-base">1. Customer and site</b>
           <div className="grid gap-x-4 sm:grid-cols-2">

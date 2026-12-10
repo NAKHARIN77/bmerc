@@ -1,20 +1,20 @@
 "use client";
 
-import { DEVICE_KIND_LABEL } from "@bmerc/shared";
-import { useParams, useRouter } from "next/navigation";
+import { DEVICE_KIND_LABEL, PART_SLOT_LABEL } from "@bmerc/shared";
+import Link from "next/link";
+import { useParams } from "next/navigation";
 import { useApi } from "@/lib/use-api";
 import { fmtDate } from "@/lib/format";
 import type { DeviceHistory } from "@/lib/types";
-import { StatusChip } from "@/components/chips";
-import { ButtonLink, Card, CellLink, Chip, ErrorState, Kpi, KpiRow, Loading, PageHeader, Table } from "@/components/ui";
-import { PhotoGallery } from "@/components/job-photos";
+import { ButtonLink, Card, ErrorState, Loading, PageHeader } from "@/components/ui";
+import { PartHistorySummary, RepairHistoryList } from "@/components/part-history";
 
-const RESULT = { repaired: "Repaired", replaced: "Replaced", unchanged: "Not changed" } as const;
-
-/** Every job on one device, newest first (prototype: Device history (QR)). */
+/**
+ * Every repair of one device or part, newest first and in full (prototype: Device history (QR); owner's request
+ * 2026-12-11): its own jobs, and for a part also the jobs on the miners it was inside.
+ */
 export function DevicePage({ qr }: { qr?: string }) {
   const { id } = useParams<{ id: string }>();
-  const router = useRouter();
   // From a scanned label: one request finds the device by its QR code and returns its history.
   const d = useApi<DeviceHistory>(qr ? `/devices/by-qr/${encodeURIComponent(qr)}/history` : `/devices/${id}/history`);
   const actions = (
@@ -37,15 +37,6 @@ export function DevicePage({ qr }: { qr?: string }) {
   }
   if (!d.data) return <Loading />;
   const v = d.data;
-  const replaced = v.jobs.reduce((a, j) => a + j.components.filter((c) => c.result === "replaced").length + j.parts.reduce((n, p) => n + p.qty, 0), 0);
-  const lastQc = v.jobs.find((j) => j.qcPassedAt);
-  const lastUnrepairable = v.jobs.find((j) => j.status === "unrepairable" || j.unrepairableReason);
-  const rows = v.jobs.flatMap((j) =>
-    j.components.length
-      ? j.components.map((c) => ({ key: c.id, job: j, component: c.serialNo ? `${c.component} (${c.replacementSerialNo ? `${c.serialNo} → ${c.replacementSerialNo}` : c.serialNo})` : c.component, work: c.workDone ?? RESULT[c.result] }))
-      : [{ key: j.id, job: j, component: "—", work: j.workNote ?? j.unrepairableReason ?? j.reportedFault ?? "—" }],
-  );
-
   return (
     <>
       <PageHeader
@@ -62,79 +53,52 @@ export function DevicePage({ qr }: { qr?: string }) {
           </>
         }
       />
-      <KpiRow>
-        <Kpi label="Jobs on this device" value={v.jobs.length} caption={v.jobs.length ? `Since ${fmtDate(v.jobs[v.jobs.length - 1].receivedAt)}` : "No jobs yet"} icon="wrench" />
-        <Kpi label="Components replaced" value={replaced} caption="Boards replaced and parts used" tone="info" icon="box" />
-        <Kpi
-          label="Last QC"
-          value={lastQc ? "Passed" : lastUnrepairable ? "Failed" : "—"}
-          caption={lastQc ? fmtDate(lastQc.qcPassedAt) : lastUnrepairable ? "Could not be repaired" : "Not yet tested"}
-          tone={lastQc ? "success" : lastUnrepairable ? "danger" : "navy"}
-        />
-      </KpiRow>
-      <Table
-        rows={rows}
-        rowKey={(r) => r.key}
-        onRowClick={(r) => router.push(`/jobs/${r.job.id}`)}
-        empty="No repair recorded yet"
-        columns={[
-          { header: "Date", className: "whitespace-nowrap", cell: (r) => fmtDate(r.job.qcPassedAt ?? r.job.receivedAt) },
-          { header: "Job", className: "whitespace-nowrap", cell: (r) => <CellLink href={`/jobs/${r.job.id}`}>{r.job.number}</CellLink> },
-          { header: "Component", cell: (r) => r.component },
-          { header: "Work done", cell: (r) => r.work },
-          { header: "Technician", cell: (r) => r.job.assignee?.fullName ?? "—" },
-          {
-            header: "QC",
-            cell: (r) =>
-              r.job.qcPassedAt ? (
-                <Chip tone="success">OK</Chip>
-              ) : (
-                <StatusChip status={r.job.status} />
-              ),
-          },
-        ]}
-      />
-      {v.jobs.some((j) => j.photos?.length) && (
-        <>
-          <h2 className="mb-3 mt-6 text-base font-bold">Repair photos</h2>
-          <div className="flex flex-col gap-4">
-            {v.jobs
-              .filter((j) => j.photos?.length)
-              .map((j) => (
-                <Card key={j.id}>
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <PartHistorySummary h={v} what={`this ${DEVICE_KIND_LABEL[v.kind].toLowerCase()}`} />
+      {(v.fittedIn.length > 0 || v.parts.length > 0) && (
+        <div className="mb-4 grid gap-4 md:grid-cols-2">
+          {v.fittedIn.length > 0 && (
+            <Card>
+              <b className="text-base">Miners it has been in</b>
+              <ul className="mt-2 divide-y divide-soft text-sm">
+                {v.fittedIn.map((f, i) => (
+                  <li key={i} className="py-2">
+                    <Link href={`/devices/${f.minerId}`} className="font-mono font-semibold text-info hover:underline">
+                      {f.minerSerial}
+                    </Link>{" "}
+                    <span className="text-muted">
+                      · {f.minerModel} · {PART_SLOT_LABEL[f.slot]} · {fmtDate(f.from)} – {f.to ? fmtDate(f.to) : "inside now"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+          {v.parts.length > 0 && (
+            <Card>
+              <b className="text-base">Parts inside, now and before</b>
+              <ul className="mt-2 divide-y divide-soft text-sm">
+                {v.parts.map((p) => (
+                  <li key={`${p.slot}:${p.id}`} className="flex flex-wrap items-baseline justify-between gap-x-4 py-2">
+                    <span className={p.to ? "text-muted line-through" : "text-muted"}>{PART_SLOT_LABEL[p.slot]}</span>
                     <span>
-                      <CellLink href={`/jobs/${j.id}`}>{j.number}</CellLink>
-                      <span className="text-sm text-muted">
-                        {" "}
-                        · {fmtDate(j.receivedAt)}
-                        {j.assignee ? ` · ${j.assignee.fullName}` : ""}
+                      <Link href={`/devices/${p.id}`} className="font-mono font-semibold text-info hover:underline">
+                        {p.serialNo}
+                      </Link>{" "}
+                      <span className="text-xs text-muted">
+                        {fmtDate(p.since)} – {p.to ? fmtDate(p.to) : "inside now"}
                       </span>
                     </span>
-                    <StatusChip status={j.status} />
-                  </div>
-                  {j.reportedFault && <p className="mb-3 text-sm text-ink">Fault: {j.reportedFault}</p>}
-                  <PhotoGallery photos={j.photos} />
-                </Card>
-              ))}
-          </div>
-        </>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+        </div>
       )}
-      {v.jobs.some((j) => j.parts.length) && (
-        <>
-          <h2 className="mb-3 mt-6 text-base font-bold">Parts used</h2>
-          <Table
-            rows={v.jobs.flatMap((j) => j.parts.map((p) => ({ ...p, job: j })))}
-            rowKey={(p) => p.id}
-            columns={[
-              { header: "Job", cell: (p) => <CellLink href={`/jobs/${p.job.id}`}>{p.job.number}</CellLink> },
-              { header: "Part", cell: (p) => p.part.name },
-              { header: "SKU", cell: (p) => p.part.sku },
-              { header: "Qty", emphasis: true, cell: (p) => p.qty },
-            ]}
-          />
-        </>
-      )}
+      <div >
+        <h2 className="mb-3 text-base font-bold">Each repair, newest first</h2>
+        <RepairHistoryList history={v.history} />
+      </div>
     </>
   );
 }

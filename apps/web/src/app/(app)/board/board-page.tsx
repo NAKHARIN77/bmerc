@@ -207,7 +207,7 @@ export function BoardPage() {
         </div>
       )}
       {ask && (
-        <Card className="mb-4 max-w-[640px]">
+        <Card className="mb-4">
           <b>
             {ask.job.number} → {ask.to === "waiting_parts" ? "Waiting for Parts" : "Reject"}
           </b>

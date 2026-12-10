@@ -4,6 +4,8 @@ import { MinerSpec } from "@/components/miner-spec";
 import { WorkTypeField } from "@/components/work-type";
 import { ChipMapsCard } from "@/components/chip-map";
 import { AssemblyCard } from "@/components/assembly";
+import { EarlierRepairsCard } from "@/components/part-history";
+import { JobAccessories } from "@/components/accessories";
 import { JobPhotosCard } from "@/components/job-photos";
 import { AddressBlock, CopyAddressButton } from "@/components/shipping-address";
 import { Icon } from "@/components/icons";
@@ -124,6 +126,11 @@ export function JobPage() {
                 <span className="font-normal text-muted">Made when the job passes QC</span>
               )}
             </IconFact>
+            <div className="sm:col-span-2">
+              <IconFact icon="box" label="Accessories received with it (they go back with it)">
+                <JobAccessories jobId={j.id} list={j.accessories} canEdit={j.can.accessories} onSaved={job.reload} />
+              </IconFact>
+            </div>
           </div>
           <b className="mb-2 mt-6 block text-base">Parts used</b>
           {j.parts.length === 0 ? (
@@ -135,6 +142,7 @@ export function JobPage() {
                   <span className="min-w-0">
                     <span className="font-medium text-ink">{p.part.name}</span>
                     <span className="ml-2 text-xs text-muted">{p.part.sku}</span>
+                    {p.chipMap && <span className="ml-2 text-xs text-muted">· chip map {p.chipMap.label}</span>}
                   </span>
                   <span className="font-semibold text-navy">× {p.qty}</span>
                 </li>
@@ -176,6 +184,7 @@ export function JobPage() {
         </div>
       </div>
 
+      <EarlierRepairsCard job={j} />
       {j.device.kind === "miner" && <AssemblyCard jobId={j.id} startOpen={bench && ON_BENCH.includes(j.status)} />}
       <JobPhotosCard jobId={j.id} fold startOpen={bench && ON_BENCH.includes(j.status)} />
       <ChipMapsCard job={j} onSaved={job.reload} fold startOpen={bench && ON_BENCH.includes(j.status)} />
@@ -373,7 +382,7 @@ function WorkCard({ job: j, onSaved }: { job: JobDetail; onSaved: () => void }) 
       )}
 
       {ask && (
-        <div className="mt-4 max-w-[640px] rounded-lg bg-field p-4">
+        <div className="mt-4 rounded-lg bg-field p-4">
           <label htmlFor="ask-reason" className="mb-1.5 block text-sm font-semibold text-ink">
             {ask === "waiting_parts" ? "Which parts are you waiting for?" : "Reason for the reject, e.g. cannot be repaired (required)"}
           </label>

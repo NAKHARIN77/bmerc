@@ -137,7 +137,7 @@ export class OrdersController {
         jobs: {
           orderBy: { number: 'asc' },
           select: {
-            id: true, number: true, status: true, priority: true, reportedFault: true, unrepairableReason: true, receivedAt: true, qcPassedAt: true, dispatchedAt: true,
+            id: true, number: true, status: true, priority: true, reportedFault: true, accessories: true, unrepairableReason: true, receivedAt: true, qcPassedAt: true, dispatchedAt: true,
             assigneeId: true, siteId: true,
             device: { select: { id: true, kind: true, model: true, serialNo: true, qrCode: true } },
             assignee: { select: { id: true, fullName: true } },

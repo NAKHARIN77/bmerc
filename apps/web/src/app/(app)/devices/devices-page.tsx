@@ -8,7 +8,8 @@ import { fmtDate } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import type { DeviceMatch } from "@/lib/types";
 import { NoAccess } from "@/components/app-shell";
-import { BoardHistoryNote, useBoardHistory } from "@/components/board-history";
+import { BoardHistoryNote, boardHistoryHref, useBoardHistory } from "@/components/board-history";
+import { RepairHistoryList } from "@/components/part-history";
 import { Button, ButtonLink, Card, CellLink, ErrorState, Input, Loading, PageHeader, Table } from "@/components/ui";
 
 const PAY = { unpaid: "Unpaid", partial: "Part paid", paid: "Paid", void: "Void" } as const;
@@ -36,7 +37,7 @@ export function DevicesPage() {
           </>
         }
       />
-      <Card className="mb-4 max-w-[960px]">
+      <Card className="mx-auto mb-4 max-w-[680px]">
         <form
           className="flex gap-3"
           onSubmit={(e) => {
@@ -50,27 +51,27 @@ export function DevicesPage() {
           </Button>
         </form>
       </Card>
-      {serial && <div className="max-w-[960px]"><BoardHistoryNote h={board} /></div>}
+      {serial && <div ><BoardHistoryNote h={board} /></div>}
       {!serial ? null : found.error ? (
         <ErrorState error={found.error} onRetry={found.reload} />
       ) : !found.data ? (
         <Loading />
+      ) : board && board.history.length > 0 ? (
+        // An exact serial of any part (miner, hashboard, control board, PSU): every repair in full, including the
+        // ones it had inside a miner (owner's request 2026-12-11).
+        <div >
+          {found.data.length > 0 && <Matches found={found.data} />}
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-base font-bold">
+              Every repair of SN <span className="font-mono">{board.serial}</span>, newest first
+            </h2>
+            <CellLink href={boardHistoryHref(board.serial)}>Open as a page</CellLink>
+          </div>
+          <RepairHistoryList history={board.history} />
+        </div>
       ) : (
         <>
-          {found.data.length > 0 && (
-            <p className="mb-3 text-sm text-muted">
-              {found.data.map((d, i) => (
-                <span key={d.id}>
-                  {i > 0 && " · "}
-                  <CellLink href={`/devices/${d.id}`}>
-                    {DEVICE_KIND_LABEL[d.kind]} {d.serialNo}
-                  </CellLink>{" "}
-                  ({d.model}, {d.customer.name}
-                  {d.matchedBoard ? `, board inside: ${d.matchedBoard}` : ""})
-                </span>
-              ))}
-            </p>
-          )}
+          {found.data.length > 0 && <Matches found={found.data} />}
           <Table
             rows={found.data.flatMap((d) => d.jobs.map((j) => ({ ...j, device: d })))}
             rowKey={(j) => j.id}
@@ -88,5 +89,23 @@ export function DevicesPage() {
         </>
       )}
     </>
+  );
+}
+
+/** What the search found: each device or part, opening its own history. */
+function Matches({ found }: { found: DeviceMatch[] }) {
+  return (
+    <p className="mb-3 text-sm text-muted">
+      {found.map((d, i) => (
+        <span key={d.id}>
+          {i > 0 && " · "}
+          <CellLink href={`/devices/${d.id}`}>
+            {DEVICE_KIND_LABEL[d.kind]} {d.serialNo}
+          </CellLink>{" "}
+          ({d.model}, {d.customer.name}
+          {d.matchedBoard ? `, board inside: ${d.matchedBoard}` : ""})
+        </span>
+      ))}
+    </p>
   );
 }

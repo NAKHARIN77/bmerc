@@ -12,6 +12,7 @@ import { Button, Field, Input, Select, Textarea } from "./ui";
 import { BoardHistoryNote, useBoardHistory } from "@/components/board-history";
 import { PartSerialFields, emptyParts, typedParts, type PartSerials } from "@/components/assembly";
 import { useState } from "react";
+import { AccessoriesEditor, accessoriesBody, accessoriesText, type AccessoryDraft } from "./accessories";
 
 // One device in an order, as typed at intake. Used when a new order is received and when an item is added
 // to an order later, so both forms ask the same questions in the same order.
@@ -29,6 +30,8 @@ export interface ItemDraft {
   assigneeId: string;
   /** A whole miner: serials of the parts inside (optional at intake). */
   parts: PartSerials;
+  /** What came with it: box, power cord, cables. */
+  accessories: AccessoryDraft[];
 }
 
 let nextKey = 1;
@@ -43,6 +46,7 @@ export const newItem = (like?: ItemDraft): ItemDraft => ({
   priority: like?.priority ?? "normal",
   assigneeId: like?.assigneeId ?? "",
   parts: emptyParts(),
+  accessories: [],
 });
 
 const modelOf = (models: MinerModel[], name: string) => models.find((m) => m.name.toLowerCase() === name.trim().toLowerCase()) ?? null;
@@ -58,6 +62,7 @@ export const itemBody = (d: ItemDraft, models: MinerModel[]) => ({
   priority: d.priority,
   assigneeId: d.assigneeId || null,
   ...(d.kind === "miner" && typedParts(d.parts) ? { parts: typedParts(d.parts) } : {}),
+  accessories: accessoriesBody(d.accessories),
 });
 
 export type ItemErrors = Partial<Record<keyof ItemDraft | "row", string>>;
@@ -145,6 +150,7 @@ export function ItemFields({ item, title, onChange, onRemove, models, assignees,
       <SeenBefore kind={item.kind} serial={item.serialNo} />
       <BoardRepairs serial={item.serialNo} />
       {item.kind === "miner" && <PartsInside value={item.parts} onChange={(parts) => onChange({ parts })} />}
+      <Accessories value={item.accessories} onChange={(accessories) => onChange({ accessories })} error={errors.accessories} />
       <Field label="Reported fault" error={errors.reportedFault}>
         {(id) => <Textarea id={id} className="h-[68px]" placeholder="What the customer says is wrong with this item" value={item.reportedFault} onChange={(e) => onChange({ reportedFault: e.target.value })} />}
       </Field>
@@ -197,6 +203,32 @@ function PartsInside({ value, onChange }: { value: PartSerials; onChange: (v: Pa
         <div className="mt-2">
           <p className="mb-2 text-[13px] text-muted">Hashboards, control board and PSU. Skip any you do not have now; the technician can add them on the job.</p>
           <PartSerialFields value={value} onChange={onChange} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * What came in with the device besides it: box, power cord, cables (owner's request 2026-12-11). Optional; closed
+ * until opened, and open while any is listed.
+ */
+function Accessories({ value, onChange, error }: { value: AccessoryDraft[]; onChange: (v: AccessoryDraft[]) => void; error?: string }) {
+  const listed = value.filter((r) => r.name.trim()).length;
+  const [open, setOpen] = useState(value.length > 0 || !!error);
+  return (
+    <div className="mb-3 rounded-lg border border-line bg-white px-3 py-2">
+      <button type="button" className="flex w-full items-center justify-between gap-3 py-1 text-left text-sm" aria-expanded={open || !!error} onClick={() => setOpen(!open)}>
+        <span>
+          <b className="text-ink">Accessories received with it</b>{" "}
+          <span className="text-muted">(optional{listed ? `, ${listed} listed: ${accessoriesText(accessoriesBody(value))}` : ""})</span>
+        </span>
+        <span className="text-info">{open ? "Hide" : "Add"}</span>
+      </button>
+      {(open || !!error) && (
+        <div className="mt-2 pb-1">
+          <p className="mb-2 text-[13px] text-muted">Box, power cord, cables or anything else that came with it. They are printed on the work order and the delivery note, so they go back with it.</p>
+          <AccessoriesEditor value={value} onChange={onChange} error={error} />
         </div>
       )}
     </div>

@@ -75,7 +75,7 @@ function LimitsForm({ c }: { c: PlatformCompanyDetail }) {
           </ButtonLink>
         }
       />
-      <Card className="max-w-[720px]">
+      <Card >
         {error && <Alert>{error}</Alert>}
         <Field label="Company">{(fid) => <Input id={fid} value={c.name} disabled />}</Field>
         <Field label="Plan (linked to company)">{(fid) => <Input id={fid} value={plan?.name ?? "—"} disabled />}</Field>

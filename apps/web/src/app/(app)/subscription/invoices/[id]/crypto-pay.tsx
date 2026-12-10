@@ -83,7 +83,7 @@ export function CryptoPay({ i, wallet, onDone }: { i: BillingInvoice; wallet: Cr
   }
 
   return (
-    <Card className="mt-4 max-w-[720px]">
+    <Card className="mt-4">
       <b className="text-base">Pay with USDT</b>
       <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-muted">
         <li>

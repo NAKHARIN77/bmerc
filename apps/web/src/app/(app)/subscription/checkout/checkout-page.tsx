@@ -73,7 +73,7 @@ export function CheckoutPage() {
           />
         </div>
       </Card>
-      <Card className="max-w-[720px]">
+      <Card >
         <b className="text-base">Order</b>
         <div className="mt-3 space-y-1.5 text-sm">
           <div className="flex justify-between">
