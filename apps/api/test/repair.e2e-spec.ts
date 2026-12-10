@@ -38,6 +38,8 @@ describe('Repair workflow, stock and device history (e2e)', () => {
   let counter: { companyId: string; key: string; value: number } | null = null;
   let orderCounter: { companyId: string; key: string; value: number } | null = null;
   let chonburi: string, chonburiBefore = 0;
+  // Every stock balance at Bangkok before this file ran: chip maps take chips too, and all are put back after.
+  let bangkokStock: Array<{ partId: string; qty: number }> = [];
   const started = new Date();
   const qty = async () => (await owner.siteStock.findUnique({ where: { siteId_partId: { siteId: bangkok, partId: part } } }))?.qty ?? 0;
   const receive = (who: string, serialNo: string, extra: object = {}) =>
@@ -58,6 +60,7 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     part = row.part.id;
     stockBefore = row.qty;
     chonburi = sites.find((s) => s.name === 'Chonburi Repair Hub')!.id;
+    bangkokStock = await owner.siteStock.findMany({ where: { siteId: bangkok }, select: { partId: true, qty: true } });
     chonburiBefore = (await owner.siteStock.findUnique({ where: { siteId_partId: { siteId: chonburi, partId: part } } }))?.qty ?? 0;
     const companyId = (await owner.site.findUniqueOrThrow({ where: { id: bangkok } })).companyId;
     counter = await owner.counter.findFirst({ where: { companyId, key: `job:${new Date().getFullYear()}` } });
@@ -90,6 +93,7 @@ describe('Repair workflow, stock and device history (e2e)', () => {
       // Parts recorded inside a miner are devices without a job of their own (their rows in device_parts cascade).
       await tx.device.deleteMany({ where: { serialNo: { startsWith: `ASM-${tag}-` } } });
       await tx.siteStock.update({ where: { siteId_partId: { siteId: bangkok, partId: part } }, data: { qty: stockBefore } });
+      for (const s of bangkokStock) await tx.siteStock.update({ where: { siteId_partId: { siteId: bangkok, partId: s.partId } }, data: { qty: s.qty } });
       await tx.$executeRaw`ALTER TABLE stock_movements ENABLE TRIGGER stock_movements_append_only`;
       // Give back the job numbers this file used, so the demo keeps numbering in order.
       if (counter) await tx.counter.update({ where: { companyId_key: { companyId: counter.companyId, key: counter.key } }, data: { value: counter.value } });
@@ -551,7 +555,10 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     const h = (await get(ADMIN, `/boards/history?serial=${sn('HB2')}`).expect(200)).body;
     expect(h.fittedIn).toMatchObject([{ minerSerial: sn('M'), slot: 'hb2', to: expect.any(String) }]);
     const m = (await get(ADMIN, `/boards/history?serial=${sn('M')}`).expect(200)).body;
-    expect(m.parts.map((p: { slot: string; serialNo: string }) => [p.slot, p.serialNo])).toEqual([['hb1', sn('HB1')], ['hb2', sn('HB9')], ['hb3', sn('HB3')], ['ctrl', sn('CB')]]);
+    type Inside = { slot: string; serialNo: string; to: string | null };
+    expect(m.parts.filter((p: Inside) => !p.to).map((p: Inside) => [p.slot, p.serialNo])).toEqual([['hb1', sn('HB1')], ['hb2', sn('HB9')], ['hb3', sn('HB3')], ['ctrl', sn('CB')]]);
+    // What came out stays on record, with the day it came out.
+    expect(m.parts.filter((p: Inside) => p.to).map((p: Inside) => [p.slot, p.serialNo])).toEqual([['hb2', sn('HB2')], ['psu', sn('PSU')]]);
     expect((await get(OTHER, `/boards/history?serial=${sn('M')}`).expect(200)).body.parts).toEqual([]);
   });
 
@@ -607,13 +614,185 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     }
     const h = (await get(TECH, `/boards/history?serial=${sn.toLowerCase()}`).expect(200)).body;
     expect(h).toMatchObject({ repairs: 3, chipsReplaced: 6, warn: true, limits: { repairs: 3, chips: 30 } });
-    // The newest repair also has the map copied from the one before (chips blank) next to the one written here.
-    expect(h.history[0].maps).toEqual(expect.arrayContaining([expect.objectContaining({ designId: design, replaced: [5] }), expect.objectContaining({ replaced: [] })]));
+    // Each repair in full, newest first: dates, site, the chips replaced in it.
+    expect(h.history.map((r: { counts: boolean; chipsReplaced: number }) => [r.counts, r.chipsReplaced])).toEqual([[true, 1], [true, 2], [true, 3]]);
+    expect(h.history[0]).toMatchObject({ number: expect.any(String), site: 'Bangkok Hash Lab 01', receivedAt: expect.any(String), dispatchedAt: expect.any(String), reportedFault: 'No hashrate' });
+    expect(h.history[0].maps).toEqual([expect.objectContaining({ designId: design, replaced: [5], bad: [], suspect: [] })]);
+    // The board's later jobs start from its last map (chips blank), on the board's own record.
+    const copied = await owner.jobChipMap.findMany({ where: { jobId: made[2] }, orderBy: { createdAt: 'asc' } });
+    expect(copied[0]).toMatchObject({ boardSerialNo: `${sn}-dev`, chipStatus: {}, boardDeviceId: expect.any(String) });
     // Excluding the job being worked on: two earlier repairs, under the limit.
     expect((await get(TECH, `/boards/history?serial=${sn}&excludeJob=${made[2]}`).expect(200)).body).toMatchObject({ repairs: 2, warn: false });
     expect((await get(ADMIN, `/boards/history?serial=NOPE-${tag}`).expect(200)).body).toMatchObject({ repairs: 0, warn: false, history: [] });
     await get(OTHER, `/boards/history?serial=${sn}`).expect(200).expect((r) => expect(r.body.repairs).toBe(0)); // another company sees nothing
     await owner.jobChipMap.deleteMany({ where: { jobId: { in: made } } });
+  });
+
+  it('chip maps pick the board from Parts inside; a board sent alone later shows every repair it had inside the miner', async () => {
+    const sn = (s: string) => `PH-${tag}-${s}`;
+    const design = '00000000-0000-4000-8000-0000000000aa';
+    // TAAS is outside: answer its board design request here.
+    const taas = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({
+        id: design, name: 'Test S19 board', manufacturer: null, asicModel: 'BM1398', chipCount: 3, tempSensorCount: 0, version: 1, updatedAt: new Date().toISOString(), description: null,
+        grid: { cols: 3, rows: 1 }, chips: [1, 2, 3].map((n) => ({ num: n, col: n - 1, row: 0 })), tempSensors: [],
+      }),
+    );
+    try {
+      // Round 1: a whole miner, the serials of two hashboards typed at intake.
+      const order = (await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [{ kind: 'miner', model: 'Antminer S19', serialNo: sn('M'), reportedFault: 'Low hashrate', parts: { hb1: sn('B1'), hb2: sn('B2') } }] }).expect(201)).body;
+      const job = order.items[0].id as string;
+      jobs.push(job);
+      await post(TECH, `/jobs/${job}/transition`, { to: 'in_repair' }).expect(201);
+
+      // The technician picks Hashboard 2: no serial typed, it comes from Parts inside.
+      const made = (await post(TECH, `/jobs/${job}/chip-maps`, { designId: design, slot: 'hb2' }).expect(201)).body;
+      const map = await owner.jobChipMap.findUniqueOrThrow({ where: { id: made.id } });
+      expect(map).toMatchObject({ label: 'Hashboard 2', slot: 'hb2', boardSerialNo: sn('B2'), boardDeviceId: expect.any(String) });
+      expect((await post(TECH, `/jobs/${job}/chip-maps`, { designId: design, slot: 'hb2' }).expect(409)).body.code).toBe('CHIP_MAP_TWICE');
+      expect((await post(TECH, `/jobs/${job}/chip-maps`, { designId: design, slot: 'hb1', boardSerialNo: sn('OTHER') }).expect(409)).body.code).toBe('SLOT_SERIAL_MISMATCH');
+      // A slot with no serial yet: typed once, and saved to Parts inside too.
+      await post(TECH, `/jobs/${job}/chip-maps`, { designId: design, slot: 'hb3', boardSerialNo: sn('B3') }).expect(201);
+      const slots = (await get(TECH, `/jobs/${job}/assembly`).expect(200)).body.slots as Array<{ slot: string; part: { serialNo: string } | null }>;
+      expect(slots.find((s) => s.slot === 'hb3')?.part?.serialNo).toBe(sn('B3'));
+
+      await put(TECH, `/jobs/${job}/chip-maps/${map.id}`, { chipStatus: { '1': 'replaced', '2': 'bad' }, note: 'Reballed chip 1' }).expect(200);
+      expect((await put(TECH, `/jobs/${job}/chip-maps/${map.id}`, { boardSerialNo: sn('X') }).expect(409)).body.code).toBe('BOARD_FIXED');
+      await owner.job.update({ where: { id: job }, data: { status: 'dispatched', dispatchedAt: new Date() } });
+
+      // Round 2: Hashboard 2 sent in alone. Its job starts with its last chip map, on its own record.
+      const alone = (await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [{ kind: 'hashboard', model: 'S19 hashboard', serialNo: sn('B2').toLowerCase(), reportedFault: 'Chain 2 missing' }] }).expect(201)).body;
+      const job2 = alone.items[0].id as string;
+      jobs.push(job2);
+      const detail = (await get(TECH, `/jobs/${job2}`).expect(200)).body;
+      expect(detail.chipMaps).toMatchObject([{ boardDeviceId: map.boardDeviceId, boardSerialNo: sn('B2'), slot: null, chipStatus: {}, chipPart: { name: expect.stringContaining('BM1398') } }]);
+      expect(detail.parts).toEqual([]); // a copied map starts blank: nothing taken yet
+
+      // Its history, as the technician sees it on the job: the repair inside the miner, in full.
+      const h = (await get(TECH, `/devices/${detail.device.id}/history?excludeJob=${job2}`).expect(200)).body;
+      expect(h).toMatchObject({ repairs: 1, chipsReplaced: 1, fittedIn: [{ minerSerial: sn('M'), slot: 'hb2', to: null }] });
+      expect(h.history).toHaveLength(1);
+      expect(h.history[0]).toMatchObject({
+        jobId: job, role: 'worked_on', counts: true, slot: 'hb2', device: { serialNo: sn('M') }, reportedFault: 'Low hashrate', receivedAt: expect.any(String), dispatchedAt: expect.any(String),
+        maps: [{ label: 'Hashboard 2', replaced: [1], bad: [2], suspect: [], note: 'Reballed chip 1' }],
+      });
+      expect(h.history[0].events.some((e: { toStatus: string; by: string | null }) => e.toStatus === 'in_repair' && e.by)).toBe(true);
+      // By serial, from any page: both jobs of the board, the newest first.
+      const bySerial = (await get(ADMIN, `/boards/history?serial=${sn('B2')}`).expect(200)).body;
+      expect(bySerial.history.map((r: { jobId: string; role: string }) => [r.jobId, r.role])).toEqual([[job2, 'sent_in'], [job, 'worked_on']]);
+      // Hashboard 1 was inside but nobody worked on it: listed, not counted.
+      expect((await get(ADMIN, `/boards/history?serial=${sn('B1')}`).expect(200)).body).toMatchObject({ repairs: 0, history: [{ jobId: job, role: 'present', counts: false }] });
+      // Another company sees none of it.
+      expect((await get(OTHER, `/boards/history?serial=${sn('B2')}`).expect(200)).body).toMatchObject({ repairs: 0, history: [] });
+    } finally {
+      taas.mockRestore();
+    }
+  });
+
+  it('chips replaced on a chip map come out of stock at once, and go back when cleared', async () => {
+    const design = '00000000-0000-4000-8000-0000000000bb';
+    let asic = 'BM1398';
+    const taas = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({
+        id: design, name: 'Test board', manufacturer: null, asicModel: asic, chipCount: 4, tempSensorCount: 0, version: 1, updatedAt: new Date().toISOString(), description: null,
+        grid: { cols: 4, rows: 1 }, chips: [1, 2, 3, 4].map((n) => ({ num: n, col: n - 1, row: 0 })), tempSensors: [],
+      }),
+    );
+    try {
+      const companyId = (await owner.site.findUniqueOrThrow({ where: { id: bangkok } })).companyId;
+      const chip = await owner.part.findFirstOrThrow({ where: { companyId, sku: 'CHIP-BM1398' } });
+      const fan = await owner.part.findFirstOrThrow({ where: { companyId, isActive: true, NOT: [{ category: { contains: 'chip', mode: 'insensitive' } }, { name: { contains: 'chip', mode: 'insensitive' } }, { name: { contains: 'BM1' } }] } });
+      const left = async () => (await owner.siteStock.findUniqueOrThrow({ where: { siteId_partId: { siteId: bangkok, partId: chip.id } } })).qty;
+      const setLeft = (n: number) => owner.siteStock.update({ where: { siteId_partId: { siteId: bangkok, partId: chip.id } }, data: { qty: n } });
+      await setLeft(5);
+
+      const order = (await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [{ kind: 'hashboard', model: 'S19 hashboard', serialNo: `CHS-${tag}`, reportedFault: 'Chain missing' }] }).expect(201)).body;
+      const job = order.items[0].id as string;
+      jobs.push(job);
+      await post(TECH, `/jobs/${job}/transition`, { to: 'in_repair' }).expect(201);
+      const { id: mapId } = (await post(TECH, `/jobs/${job}/chip-maps`, { designId: design }).expect(201)).body;
+      const detail = async () => (await get(TECH, `/jobs/${job}`).expect(200)).body;
+      // The spare chip is matched from the board's ASIC model; the technician sees how many are left here.
+      expect((await detail()).chipMaps[0].chipPart).toMatchObject({ id: chip.id });
+      expect((await get(TECH, `/jobs/${job}/chip-parts`).expect(200)).body).toContainEqual(expect.objectContaining({ id: chip.id, left: 5 }));
+      const chipRows = async () => ((await detail()).parts as Array<{ id: string; qty: number; part: { id: string }; chipMap: { label: string } | null }>).filter((p) => p.chipMap);
+
+      // Marked replaced and saved: taken from stock, no part request.
+      expect((await put(TECH, `/jobs/${job}/chip-maps/${mapId}`, { chipStatus: { '1': 'replaced', '2': 'replaced', '4': 'bad' } }).expect(200)).body.stock).toEqual(['Hash chip BM1398: 2 taken from stock (3 left)']);
+      expect(await left()).toBe(3);
+      expect(await chipRows()).toMatchObject([{ qty: 2, part: { id: chip.id }, chipMap: { label: 'Hashboard' } }]);
+      await put(TECH, `/jobs/${job}/chip-maps/${mapId}`, { chipStatus: { '1': 'replaced', '2': 'replaced', '3': 'replaced' } }).expect(200);
+      expect(await left()).toBe(2);
+      expect(await chipRows()).toMatchObject([{ qty: 3 }]); // still one line on the job
+      // Cleared: back to stock.
+      await put(TECH, `/jobs/${job}/chip-maps/${mapId}`, { chipStatus: { '1': 'replaced' } }).expect(200);
+      expect(await left()).toBe(4);
+      const [row] = await chipRows();
+      expect(row.qty).toBe(1);
+      expect((await detail()).workEvidence).toMatchObject({ workType: 'chip_replacement' });
+      // They go back only from the map.
+      expect((await http().delete(`/api/v1/jobs/${job}/parts/${row.id}`).set('Authorization', `Bearer ${tokens[ADMIN]}`).expect(409)).body.code).toBe('CHIP_MAP_PART');
+
+      // Too few left: nothing is saved, not the map either.
+      await setLeft(1);
+      const short = (await put(TECH, `/jobs/${job}/chip-maps/${mapId}`, { chipStatus: { '1': 'replaced', '2': 'replaced', '3': 'replaced' } }).expect(409)).body;
+      expect(short).toMatchObject({ code: 'CHIP_STOCK_INSUFFICIENT', details: { available: 1, requested: 2 } });
+      expect(await left()).toBe(1);
+      expect((await detail()).chipMaps[0].chipStatus).toEqual({ '1': 'replaced' });
+
+      // Not from stock: what was taken goes back. Picking the chip again takes it again. Only chips can be picked.
+      await put(TECH, `/jobs/${job}/chip-maps/${mapId}`, { chipPartId: null }).expect(200);
+      expect(await left()).toBe(2);
+      expect(await chipRows()).toEqual([]);
+      await put(TECH, `/jobs/${job}/chip-maps/${mapId}`, { chipPartId: chip.id }).expect(200);
+      expect(await left()).toBe(1);
+      expect((await put(TECH, `/jobs/${job}/chip-maps/${mapId}`, { chipPartId: fan.id }).expect(409)).body.code).toBe('NOT_A_CHIP');
+
+      // Deleting the map puts its chips back; the job history says what moved.
+      await http().delete(`/api/v1/jobs/${job}/chip-maps/${mapId}`).set('Authorization', `Bearer ${tokens[TECH]}`).expect(204);
+      expect(await left()).toBe(2);
+      expect(await chipRows()).toEqual([]);
+      const notes = ((await detail()).events as Array<{ note: string | null }>).map((e) => e.note ?? '');
+      expect(notes).toContain('Chip map Hashboard: Hash chip BM1398: 2 taken from stock (3 left)');
+      expect(notes).toContain('Chip map Hashboard: Hash chip BM1398: 1 returned to stock');
+      // The ledger has every movement, each on this job.
+      const moves = await owner.stockMovement.findMany({ where: { jobId: job, partId: chip.id }, orderBy: { id: 'asc' }, select: { qty: true } });
+      expect(moves.map((m) => m.qty)).toEqual([-2, -1, 2, 1, -1, 1]);
+
+      // The chip is the one the TAAS board design names, even when the miner model lists another: no BM1368 in the
+      // catalog, so nothing is picked and nothing is taken until the technician picks a chip.
+      asic = 'BM1368';
+      const miner = (await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [{ kind: 'miner', model: 'Antminer S19 Pro', serialNo: `CHM-${tag}`, reportedFault: 'Low hashrate' }] }).expect(201)).body;
+      const mjob = miner.items[0].id as string;
+      jobs.push(mjob);
+      await post(TECH, `/jobs/${mjob}/transition`, { to: 'in_repair' }).expect(201);
+      // Another design id: TAAS designs are cached by id.
+      await post(TECH, `/jobs/${mjob}/chip-maps`, { designId: '00000000-0000-4000-8000-0000000000bc', slot: 'hb1', boardSerialNo: `ASM-${tag}-CHM-B1` }).expect(201);
+      expect((await get(TECH, `/jobs/${mjob}`).expect(200)).body.chipMaps[0].chipPart).toBeNull();
+    } finally {
+      taas.mockRestore();
+    }
+  });
+
+  it('accessories received with an item: saved at intake, on the job and the order, corrected until it goes back', async () => {
+    const item = { kind: 'miner', model: 'Antminer S19', serialNo: `ACC-${tag}`, reportedFault: 'Fan error' };
+    const bad = (await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [{ ...item, accessories: [{ name: ' ', qty: 1 }] }] }).expect(400)).body;
+    expect(bad.details[0].path.slice(0, 3)).toEqual(['items', 0, 'accessories']);
+    const order = (await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [{ ...item, accessories: [{ name: 'Box', qty: 1 }, { name: 'Power cord', qty: 1 }, { name: 'power cord', qty: 1 }] }] }).expect(201)).body;
+    const job = order.items[0].id as string;
+    jobs.push(job);
+    const d = (await get(TECH, `/jobs/${job}`).expect(200)).body;
+    expect(d.accessories).toEqual([{ name: 'Box', qty: 1 }, { name: 'Power cord', qty: 2 }]);
+    expect(d.can.accessories).toBe(false); // the bench sees them, the staff who receive orders correct them
+    expect(d.events.some((e: { note: string | null }) => e.note === 'Received with it: Box, Power cord × 2')).toBe(true);
+    expect((await get(ADMIN, `/orders/${order.id}`).expect(200)).body.items[0].accessories).toHaveLength(2);
+
+    await put(TECH, `/jobs/${job}/accessories`, [{ name: 'Fan', qty: 4 }]).expect(403);
+    expect((await get(ADMIN, `/jobs/${job}`).expect(200)).body.can.accessories).toBe(true);
+    expect((await put(ADMIN, `/jobs/${job}/accessories`, [{ name: 'Box', qty: 1 }, { name: 'Fan', qty: 4 }]).expect(200)).body.accessories).toEqual([{ name: 'Box', qty: 1 }, { name: 'Fan', qty: 4 }]);
+    expect((await get(ADMIN, `/jobs/${job}`).expect(200)).body.events.at(-1).note).toBe('Accessories: Box, Fan × 4');
+    await owner.job.update({ where: { id: job }, data: { status: 'dispatched', dispatchedAt: new Date() } });
+    expect((await put(ADMIN, `/jobs/${job}/accessories`, []).expect(409)).body.code).toBe('JOB_CLOSED');
   });
 
   it('stock in and adjust need the right role; adjust needs a reason', async () => {

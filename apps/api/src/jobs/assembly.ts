@@ -59,7 +59,7 @@ export async function setParts(
       continue;
     }
     const kind = SLOT_KIND[slot];
-    let part = await tx.device.findFirst({ where: { kind, serialNo: { equals: sn, mode: 'insensitive' } }, select: { id: true, serialNo: true } });
+    let part = await tx.device.findFirst({ where: { kind, serialNo: { equals: sn, mode: 'insensitive' } }, orderBy: { createdAt: 'asc' }, select: { id: true, serialNo: true } });
     if (!part) {
       part = await tx.device.create({
         data: { companyId, customerId: miner.customerId, kind, model: `${miner.model} ${kind === 'hashboard' ? 'hashboard' : SLOT_LABEL[slot].toLowerCase()}`, serialNo: sn },
@@ -69,6 +69,10 @@ export async function setParts(
     // In another miner (or another slot of this one) until now: it moves here; the old row stays as history.
     await tx.devicePart.updateMany({ where: { partId: part.id, removedAt: null }, data: { removedAt: now } });
     await tx.devicePart.create({ data: { companyId, parentId: miner.id, partId: part.id, slot, jobId: opts.jobId, fittedAt: now, createdById: actorId } });
+    // A chip map already drawn in this job for this hashboard, before its serial was known, now belongs to the board.
+    if (opts.jobId && kind === 'hashboard') {
+      await tx.jobChipMap.updateMany({ where: { jobId: opts.jobId, slot, boardDeviceId: null }, data: { boardDeviceId: part.id, boardSerialNo: part.serialNo } });
+    }
     lines.push(current ? `${SLOT_LABEL[slot]}: ${current.part.serialNo} replaced by ${part.serialNo}` : `${SLOT_LABEL[slot]}: ${part.serialNo}`);
   }
   return lines;

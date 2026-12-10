@@ -449,6 +449,8 @@ model Device {
   // A whole miner: the parts inside it, now and before. A part: the miners it has been in.
   parts      DevicePart[] @relation("PartParent")
   fittedIn   DevicePart[] @relation("PartPart")
+  // A hashboard: the chip maps drawn for it, in any job (its own, or its miner's).
+  chipMaps   JobChipMap[] @relation("ChipMapBoard")
 
   @@unique([companyId, kind, serialNo])
   @@index([companyId, serialNo])
@@ -558,6 +560,8 @@ model Job {
   status             JobStatus   @default(todo)
   priority           JobPriority @default(normal)
   workType           WorkType    @default(inspection) @map("work_type") // sets the credits used; editable until QC
+  // What came in with the device besides it: [{ name, qty }] (box, power cord, cables). Sent back with it.
+  accessories        Json        @default("[]")
   creditsCharged     Int         @default(0) @map("credits_charged") // credits taken when the job passed QC
   chargedAt          DateTime?   @map("charged_at")
   reportedFault      String?     @map("reported_fault")
@@ -750,6 +754,7 @@ model Part {
   movements StockMovement[]
   transfers StockTransfer[]
   jobParts  JobPart[]
+  chipMaps  JobChipMap[] @relation("ChipMapPart")
 
   requests PartRequest[]
 
@@ -800,12 +805,16 @@ model JobPart {
   partId     String @map("part_id") @db.Uuid
   qty        Int
   movementId BigInt @map("movement_id")
+  // Chips taken by a chip map (chip-stock.ts): qty follows the chips marked replaced; returned only from the map.
+  chipMapId  String? @map("chip_map_id") @db.Uuid
 
   job      Job           @relation(fields: [jobId], references: [id])
   part     Part          @relation(fields: [partId], references: [id])
   movement StockMovement @relation(fields: [movementId], references: [id])
+  chipMap  JobChipMap?   @relation(fields: [chipMapId], references: [id])
 
   @@index([jobId])
+  @@index([chipMapId])
   @@map("job_parts")
 }
 
@@ -955,21 +964,30 @@ model JobChipMap {
   companyId     String   @map("company_id") @db.Uuid
   jobId         String   @map("job_id") @db.Uuid
   label         String // e.g. "Hashboard 1"
-  boardSerialNo String?  @map("board_serial_no")
+  boardSerialNo String?  @map("board_serial_no") // the board's serial on the day, as shown
+  // The board (devices row, kind hashboard) the map was drawn for: its repair history follows this id.
+  boardDeviceId String?  @map("board_device_id") @db.Uuid
+  slot          String? // hb1 | hb2 | hb3: which hashboard of the miner, when the job is on a whole miner
   taasDesignId  String   @map("taas_design_id") @db.Uuid
   designVersion Int      @map("design_version")
   designName    String   @map("design_name")
   layout        Json // { grid: { cols, rows }, chips: [{ num, col, row }], tempSensors: [...] } from TAAS
   chipStatus    Json     @default("{}") @map("chip_status") // { "<chip num>": "bad" | "replaced" | "suspect" }; missing = OK
+  // The spare chip replaced chips are taken from (stock at the job's site). Null: not taken from stock.
+  chipPartId    String?  @map("chip_part_id") @db.Uuid
   note          String?
   createdById   String   @map("created_by_id") @db.Uuid
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
-  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  job      Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  board    Device?   @relation("ChipMapBoard", fields: [boardDeviceId], references: [id], onDelete: SetNull)
+  chipPart Part?     @relation("ChipMapPart", fields: [chipPartId], references: [id], onDelete: SetNull)
+  taken    JobPart[]
 
   @@index([jobId])
   @@index([companyId, boardSerialNo])
+  @@index([companyId, boardDeviceId])
   @@map("job_chip_maps")
 }
 

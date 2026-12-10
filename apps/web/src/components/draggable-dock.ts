@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 
-// The Support button can be moved (owner's request 2026-12-08): press and hold, then drag. A short tap still opens
-// Support. The place is remembered in this browser and kept inside the screen; the panel opens toward the middle.
+// The Support button sits tucked into the right edge of the screen (owner's request 2026-12-11), so it covers as
+// little as possible. It can be moved up or down (owner's request 2026-12-08): press and hold, then drag. A short tap
+// still opens Support. The height is remembered in this browser and kept inside the screen; the panel opens toward
+// the middle.
 
 const HOLD_MS = 300;
 const MOVE_CANCEL_PX = 8;
@@ -25,7 +27,7 @@ export function useDraggableDock(defaultClass: string) {
     const w = btn.current?.offsetWidth ?? 130;
     const h = btn.current?.offsetHeight ?? 56;
     return {
-      x: Math.min(Math.max(MARGIN, p.x), Math.max(MARGIN, window.innerWidth - w - MARGIN)),
+      x: window.innerWidth - w, // always against the right edge
       y: Math.min(Math.max(MARGIN, p.y), Math.max(MARGIN, window.innerHeight - h - MARGIN)),
     };
   };
@@ -110,18 +112,14 @@ export function useDraggableDock(defaultClass: string) {
     return true;
   };
 
-  // Where the button and its panel go. Until moved, the usual bottom-right corner.
-  let containerClass = `fixed ${defaultClass} flex flex-col items-end`;
+  // Where the button and its panel go: on the right edge, low on the screen until moved up or down.
+  let containerClass = `fixed right-0 ${defaultClass} flex flex-col items-end`;
   let containerStyle: CSSProperties | undefined;
   if (pos) {
-    const { w, h, vw, vh } = pos;
-    const left = pos.x + w / 2 < vw / 2;
+    const { h, vh } = pos;
     const top = pos.y + h / 2 < vh / 2;
-    containerClass = `fixed flex ${top ? "flex-col-reverse" : "flex-col"} ${left ? "items-start" : "items-end"}`;
-    containerStyle = {
-      ...(left ? { left: pos.x } : { right: vw - pos.x - w }),
-      ...(top ? { top: pos.y } : { bottom: vh - pos.y - h }),
-    };
+    containerClass = `fixed right-0 flex ${top ? "flex-col-reverse" : "flex-col"} items-end`;
+    containerStyle = top ? { top: pos.y } : { bottom: vh - pos.y - h };
   }
 
   return { buttonProps, isDragClick, dragging, containerClass, containerStyle };

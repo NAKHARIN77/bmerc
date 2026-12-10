@@ -300,7 +300,7 @@ function ChannelForm({ editing, onKind, onClose, onSaved }: { editing: NonNullab
   }
 
   return (
-    <Card className="mb-4 max-w-[760px] border-2 border-info/40">
+    <Card className="mb-4 border-2 border-info/40">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <b className="text-base">{row ? `Edit ${kind === "usdt" ? "USDT wallet" : "bank account"}` : "Add a payment channel"}</b>
         {!row && (

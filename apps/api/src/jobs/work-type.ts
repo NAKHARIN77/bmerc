@@ -16,7 +16,7 @@ export interface WorkEvidence {
 }
 
 /** A spare chip: "chip" in its name or category, or an ASIC chip number such as BM1398. */
-const isChip = (p: { name: string; category: string | null }) => /chip/i.test(p.category ?? '') || /chip/i.test(p.name) || /\bBM\d{4}/i.test(p.name);
+export const isChip = (p: { name: string; category: string | null }) => /chip/i.test(p.category ?? '') || /chip/i.test(p.name) || /\bBM\d{4}/i.test(p.name);
 
 export async function workTypeOf(tx: TenantTx, jobId: string): Promise<WorkEvidence> {
   const [components, parts, maps] = await Promise.all([

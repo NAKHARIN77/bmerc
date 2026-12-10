@@ -48,7 +48,7 @@ export function CompanyDetailsForm({ company, onSaved, onCancel }: {
   }
 
   return (
-    <form onSubmit={submit} noValidate className="mt-4 max-w-[720px]">
+    <form onSubmit={submit} noValidate className="mt-4">
       {error && <Alert>{error}</Alert>}
       <Field label="Company name" error={fields.name}>
         {(id) => <Input id={id} name="name" defaultValue={company.name} required />}
@@ -245,7 +245,7 @@ function EditUser({ companyId, user, staff, onClose, onSaved }: { companyId: str
   }
 
   return (
-    <form onSubmit={save} noValidate className="mt-4 max-w-[720px] rounded-xl bg-field p-4">
+    <form onSubmit={save} noValidate className="mt-4 rounded-xl bg-field p-4">
       <b className="text-sm text-navy">Edit {user.fullName}</b>
       {error && (
         <div className="mt-3">

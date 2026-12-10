@@ -101,13 +101,20 @@ export function Composer({ onSend, placeholder }: { onSend: (text: string) => Pr
   );
 }
 
+/**
+ * The Support tab on the right edge (owner's request 2026-12-11): tucked in so only its icon shows and it covers
+ * nothing, it slides out on hover or keyboard focus, and stays out while Support is open or it is being moved.
+ */
+const edgeTab = (out: boolean) =>
+  `relative flex h-12 items-center gap-2 whitespace-nowrap rounded-l-full bg-primary pl-3.5 pr-5 text-white shadow-[0_6px_18px_rgba(2,36,72,.3)] outline-none transition-[transform,background-color] duration-200 ease-out hover:translate-x-0 hover:bg-navy focus-visible:translate-x-0 focus-visible:ring-4 focus-visible:ring-info/40 ${out ? "translate-x-0" : "translate-x-[calc(100%-2.75rem)]"}`;
+
 /** The Support button, bottom right of every page for company staff. Not shown to the platform owner. */
 export function SupportChat() {
   const [open, setOpen] = useState(false);
   const unread = useApi<{ count: number }>("/support/unread");
   const thread = useApi<Thread>(open ? "/support/thread" : null);
   const count = unread.data?.count ?? 0;
-  const dock = useDraggableDock("bottom-4 right-4 sm:bottom-6 sm:right-6");
+  const dock = useDraggableDock("bottom-24");
 
   // Opening the panel (or an answer arriving while it is open) marks the answers read.
   const toRead = open ? (thread.data?.unread ?? 0) : 0;
@@ -124,7 +131,7 @@ export function SupportChat() {
   return (
     <div className={`${dock.containerClass} z-40 gap-3 print:hidden`} style={dock.containerStyle}>
       {open && (
-        <div role="dialog" aria-label="Support team" className="flex h-[min(560px,calc(100dvh-7rem))] w-[calc(100vw-2rem)] max-w-[380px] flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-[0_16px_48px_rgba(2,36,72,.22)]">
+        <div role="dialog" aria-label="Support team" className="mr-4 flex h-[min(560px,calc(100dvh-7rem))] w-[calc(100vw-2rem)] max-w-[380px] flex-col sm:mr-6 overflow-hidden rounded-2xl border border-line bg-white shadow-[0_16px_48px_rgba(2,36,72,.22)]">
           <div className="flex items-start gap-3 border-b border-line p-4">
             <span className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[#e6f0f8] text-info" aria-hidden="true">
               <Icon name="headset" size={22} />
@@ -162,15 +169,15 @@ export function SupportChat() {
         type="button"
         {...dock.buttonProps}
         onClick={() => !dock.isDragClick() && setOpen((v) => !v)}
-        title="Tap to open. Press and hold to move."
+        title="Support. Press and hold to move it up or down."
         aria-expanded={open}
         aria-label={open ? "Close support" : count ? `Support, ${count} new answers` : "Support"}
-        className={`relative flex h-14 items-center gap-2 rounded-full bg-primary pl-4 pr-5 text-white shadow-[0_8px_24px_rgba(2,36,72,.35)] ring-4 ring-white outline-none transition-[background-color,transform] hover:bg-navy ${dock.dragging ? "scale-110 cursor-grabbing" : ""}`}
+        className={`${edgeTab(open || dock.dragging)} ${dock.dragging ? "cursor-grabbing" : ""}`}
       >
         <Icon name={open ? "chevronDown" : "headset"} size={22} />
         <span className="text-sm font-semibold">{open ? "Close" : "Support"}</span>
         {!open && count > 0 && (
-          <span className="absolute -right-1 -top-1 flex h-6 min-w-6 items-center justify-center rounded-full bg-danger px-1.5 text-xs font-bold text-white ring-2 ring-white">{count}</span>
+          <span className="absolute -left-1.5 -top-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-danger px-1.5 text-xs font-bold text-white ring-2 ring-white">{count}</span>
         )}
       </button>
     </div>
@@ -183,7 +190,7 @@ export function SupportChat() {
  */
 export function LandingSupport() {
   const [open, setOpen] = useState(false);
-  const dock = useDraggableDock("bottom-4 right-4 sm:bottom-6 sm:right-6");
+  const dock = useDraggableDock("bottom-24");
   useEffect(() => {
     if (!open) return;
     const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
@@ -193,7 +200,7 @@ export function LandingSupport() {
   return (
     <div className={`${dock.containerClass} z-40 gap-3`} style={dock.containerStyle}>
       {open && (
-        <div role="dialog" aria-label="Support team" className="w-[calc(100vw-2rem)] max-w-[380px] overflow-hidden rounded-2xl border border-line bg-white shadow-[0_16px_48px_rgba(2,36,72,.22)]">
+        <div role="dialog" aria-label="Support team" className="mr-4 w-[calc(100vw-2rem)] max-w-[380px] overflow-hidden sm:mr-6 rounded-2xl border border-line bg-white shadow-[0_16px_48px_rgba(2,36,72,.22)]">
           <div className="flex items-start gap-3 border-b border-line p-4">
             <span className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[#e6f0f8] text-info" aria-hidden="true">
               <Icon name="headset" size={22} />
@@ -224,10 +231,10 @@ export function LandingSupport() {
         type="button"
         {...dock.buttonProps}
         onClick={() => !dock.isDragClick() && setOpen((v) => !v)}
-        title="Tap to open. Press and hold to move."
+        title="Support. Press and hold to move it up or down."
         aria-expanded={open}
         aria-label={open ? "Close support" : "Support"}
-        className={`flex h-14 items-center gap-2 rounded-full bg-primary pl-4 pr-5 text-white shadow-[0_8px_24px_rgba(2,36,72,.35)] ring-4 ring-white outline-none transition-[background-color,transform] hover:bg-navy ${dock.dragging ? "scale-110 cursor-grabbing" : ""}`}
+        className={`${edgeTab(open || dock.dragging)} ${dock.dragging ? "cursor-grabbing" : ""}`}
       >
         <Icon name={open ? "chevronDown" : "headset"} size={22} />
         <span className="text-sm font-semibold">{open ? "Close" : "Support"}</span>

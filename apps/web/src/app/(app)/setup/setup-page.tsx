@@ -100,7 +100,7 @@ function CompanyStep({ next }: { next: () => void }) {
   }
 
   return (
-    <Card className="max-w-[720px]">
+    <Card >
       <form onSubmit={save} noValidate>
         {s.error && <Alert>{s.error}</Alert>}
         <div className="grid gap-x-4 sm:grid-cols-2">

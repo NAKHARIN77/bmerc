@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import type { DbService } from '../db/db.service.js';
-import { PartsBody, setParts } from './assembly.js';
+import { PartsBody, SLOTS, SLOT_LABEL, setParts } from './assembly.js';
+import { AccessoriesBody, accessoriesLine, tidyAccessories } from './accessories.js';
+import { chipPartFor } from '../chip-maps/chip-stock.js';
 import { conflict, forbidden, notFound } from '../common/http.js';
 import { limitsFor, monthStart } from '../common/limits.js';
 import { TEAM_ROLES, type AuthUser } from '../auth/auth-user.js';
@@ -25,6 +27,8 @@ export const ItemBody = z.object({
   assigneeId: z.uuid().nullable().optional(),
   // A whole miner: serials of the parts inside, if the shop types them now (optional; the technician can later).
   parts: PartsBody.optional(),
+  // What came with it: box, power cord, cables (accessories.ts).
+  accessories: AccessoriesBody.default([]),
 });
 export type Item = z.infer<typeof ItemBody>;
 
@@ -144,15 +148,20 @@ export async function receiveItem(
     data: {
       companyId, orderId: order.id, number: jobNumber(ctx.year, n), deviceId: device.id, customerId: order.customerId, siteId: order.siteId,
       assigneeId: b.assigneeId ?? null, priority: b.priority, reportedFault: b.reportedFault, // work type: decided at QC
+      accessories: tidyAccessories(b.accessories),
     },
     select: { id: true, number: true },
   });
   await tx.jobEvent.create({ data: { companyId, jobId: created.id, fromStatus: null, toStatus: 'todo', actorId: me.id, note: assigneeName ? `Device received, assigned to ${assigneeName}` : 'Device received' } });
-  await copyChipMaps(tx, companyId, me.id, created.id, device.id, b.kind === 'hashboard' ? b.serialNo : null);
+  if (b.accessories.length) {
+    await tx.jobEvent.create({ data: { companyId, jobId: created.id, fromStatus: 'todo', toStatus: 'todo', actorId: me.id, note: `Received with it: ${accessoriesLine(tidyAccessories(b.accessories))}` } });
+  }
   if (b.parts) {
     const lines = await setParts(tx, companyId, me.id, { id: device.id, model, customerId: order.customerId }, b.parts, { jobId: created.id, emptyClears: false });
     if (lines.length) await tx.jobEvent.create({ data: { companyId, jobId: created.id, fromStatus: 'todo', toStatus: 'todo', actorId: me.id, note: `Parts inside: ${lines.join('; ')}` } });
   }
+  // After Parts inside, so copied chip maps go to the boards that are in the miner now.
+  await copyChipMaps(tx, companyId, me.id, created.id, { id: device.id, kind: b.kind });
   return created;
 }
 
@@ -169,39 +178,69 @@ export async function assertAssignee(tx: TenantTx, db: DbService, me: AuthUser, 
 }
 
 /**
- * A device sent in again starts with the chip maps of its last repair here (owner's request 2026-12-10): same
- * board design, label and board serial, chips blank. Chips replaced before still show outlined on the map
- * (board history), so the technician sees at once where the board was reworked. A hashboard sent in alone
- * also finds the map it had while it was inside a miner, by its board serial.
+ * A device sent in again starts with the chip maps of its last repair here (owner's requests 2026-12-10 and
+ * 2026-12-11): same board design and board, chips blank. Chips replaced before still show outlined on the map
+ * (board history), so the technician sees at once where the board was reworked.
+ *  - A hashboard on its own: its last chip map anywhere, in its own job or in a miner it was inside.
+ *  - A miner: the maps of its last repair, each on the board that is in that slot now; then, for a board inside
+ *    with no map yet, that board's own last map (it may have been repaired on its own in between).
  */
-async function copyChipMaps(tx: TenantTx, companyId: string, actorId: string, jobId: string, deviceId: string, boardSerial: string | null) {
-  const before = await tx.job.findFirst({
-    where: { deviceId, id: { not: jobId }, chipMaps: { some: {} } },
-    orderBy: { receivedAt: 'desc' },
-    select: { number: true, chipMaps: { orderBy: { createdAt: 'asc' } } },
-  });
-  let maps = before?.chipMaps ?? [];
-  let from = before?.number ?? null;
-  if (!maps.length && boardSerial) {
-    const last = await tx.jobChipMap.findFirst({
-      where: { boardSerialNo: { equals: boardSerial, mode: 'insensitive' }, jobId: { not: jobId } },
+async function copyChipMaps(tx: TenantTx, companyId: string, actorId: string, jobId: string, device: { id: string; kind: DeviceKind }) {
+  const pick = { label: true, slot: true, boardDeviceId: true, boardSerialNo: true, taasDesignId: true, designVersion: true, designName: true, layout: true, chipPartId: true, job: { select: { number: true } } } as const;
+  const lastMapOf = (board: { id: string; serialNo: string }) =>
+    tx.jobChipMap.findFirst({
+      where: {
+        jobId: { not: jobId },
+        // Drawn for this board, typed with its serial, or drawn in a job on this board itself (older maps).
+        OR: [{ boardDeviceId: board.id }, { boardSerialNo: { equals: board.serialNo, mode: 'insensitive' } }, { job: { deviceId: board.id } }],
+      },
       orderBy: { createdAt: 'desc' },
-      include: { job: { select: { number: true } } },
+      select: pick,
     });
-    if (last) {
-      maps = [last];
-      from = last.job.number;
+  type Copy = { label: string; slot: string | null; boardDeviceId: string | null; boardSerialNo: string | null; taasDesignId: string; designVersion: number; designName: string; layout: unknown; chipPartId: string | null; from: string };
+  const copies: Copy[] = [];
+
+  if (device.kind === 'hashboard') {
+    const board = await tx.device.findUniqueOrThrow({ where: { id: device.id }, select: { id: true, serialNo: true } });
+    const last = await lastMapOf(board);
+    if (last) copies.push({ ...last, label: last.slot ? 'Hashboard' : last.label, slot: null, boardDeviceId: board.id, boardSerialNo: board.serialNo, from: last.job.number });
+  } else {
+    const inside = device.kind === 'miner'
+      ? await tx.devicePart.findMany({ where: { parentId: device.id, removedAt: null, slot: { in: ['hb1', 'hb2', 'hb3'] } }, select: { slot: true, part: { select: { id: true, serialNo: true } } } })
+      : [];
+    const inSlot = new Map(inside.map((p) => [p.slot, p.part]));
+    const before = await tx.job.findFirst({
+      where: { deviceId: device.id, id: { not: jobId }, chipMaps: { some: {} } },
+      orderBy: { receivedAt: 'desc' },
+      select: { number: true, chipMaps: { orderBy: { createdAt: 'asc' }, select: pick } },
+    });
+    for (const m of before?.chipMaps ?? []) {
+      const now = m.slot ? inSlot.get(m.slot) : undefined;
+      copies.push({ ...m, ...(m.slot ? { boardDeviceId: now?.id ?? null, boardSerialNo: now?.serialNo ?? null } : {}), from: before!.number });
+    }
+    for (const slot of SLOTS.filter((s) => s.startsWith('hb'))) {
+      const board = inSlot.get(slot);
+      if (!board || copies.some((c) => c.slot === slot || c.boardDeviceId === board.id)) continue;
+      const last = await lastMapOf(board);
+      if (last) copies.push({ ...last, label: SLOT_LABEL[slot], slot, boardDeviceId: board.id, boardSerialNo: board.serialNo, from: last.job.number });
     }
   }
-  for (const m of maps.slice(0, 10)) {
+
+  const minerModelId = copies.length ? (await tx.device.findUniqueOrThrow({ where: { id: device.id }, select: { minerModelId: true } })).minerModelId : null;
+  for (const m of copies.slice(0, 10)) {
+    // The spare chip for its replaced chips (chip-stock.ts): the one used last time if still in the catalog, else
+    // matched from the chip the board design names. Nothing is taken until chips are marked replaced.
+    const kept = m.chipPartId && (await tx.part.findFirst({ where: { id: m.chipPartId, isActive: true }, select: { id: true } }));
+    const chipPartId = kept ? kept.id : await chipPartFor(tx, { designChip: (m.layout as { asicModel?: string | null } | null)?.asicModel, minerModelId });
     await tx.jobChipMap.create({
       data: {
-        companyId, jobId, label: m.label, boardSerialNo: m.boardSerialNo, taasDesignId: m.taasDesignId, designVersion: m.designVersion,
-        designName: m.designName, layout: m.layout ?? {}, chipStatus: {}, note: `Copied from ${from}`, createdById: actorId,
+        companyId, jobId, label: m.label, slot: m.slot, boardDeviceId: m.boardDeviceId, boardSerialNo: m.boardSerialNo, taasDesignId: m.taasDesignId,
+        designVersion: m.designVersion, designName: m.designName, layout: m.layout ?? {}, chipStatus: {}, chipPartId, note: `Copied from ${m.from}`, createdById: actorId,
       },
     });
   }
-  if (maps.length) {
-    await tx.jobEvent.create({ data: { companyId, jobId, fromStatus: 'todo', toStatus: 'todo', actorId, note: `Chip maps copied from ${from}: ${maps.length}` } });
+  if (copies.length) {
+    const from = [...new Set(copies.map((c) => c.from))].join(', ');
+    await tx.jobEvent.create({ data: { companyId, jobId, fromStatus: 'todo', toStatus: 'todo', actorId, note: `Chip maps copied from ${from}: ${Math.min(copies.length, 10)}` } });
   }
 }

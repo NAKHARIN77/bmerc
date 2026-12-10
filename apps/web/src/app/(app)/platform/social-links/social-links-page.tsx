@@ -57,7 +57,7 @@ function LinksForm({ saved, done, setDone, onSaved }: { saved: Links; done: bool
   return (
     <>
       <PageHeader title="Social links" subtitle="BMERC's own pages, shown as icons in the footer of the public home page. Leave a field empty to hide that icon" />
-      <Card className="max-w-[760px]">
+      <Card >
         <form onSubmit={submit} autoComplete="off">
           {error && <Alert>{error}</Alert>}
           {done && <Alert tone="success">Saved. The home page footer shows the new links.</Alert>}

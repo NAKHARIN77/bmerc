@@ -114,12 +114,20 @@ export interface OrderSummary {
 }
 
 /** One device in an order. It is a job of its own on the bench. */
+/** Something received with an item besides the device itself (owner's request 2026-12-11). */
+export interface Accessory {
+  name: string;
+  qty: number;
+}
+
 export interface OrderItem {
   id: string;
   number: string;
   status: JobStatus;
   priority: JobPriority;
   reportedFault: string | null;
+  /** What came in with the device: box, power cord, cables. Empty when nothing did. */
+  accessories: Accessory[];
   unrepairableReason: string | null;
   receivedAt: string;
   qcPassedAt: string | null;
@@ -183,6 +191,8 @@ export interface JobRow {
   /** Credits taken when the job passed QC (0 before). */
   creditsCharged: number;
   reportedFault: string | null;
+  /** What came in with the device: box, power cord, cables. Empty when nothing did. */
+  accessories: Accessory[];
   workNote: string | null;
   receivedAt: string;
   updatedAt: string;
@@ -208,14 +218,15 @@ export interface JobDetail extends Omit<JobRow, "tests" | "qrPrintLogs"> {
   /** The address lines are null for technicians and stock keepers. */
   customer: { id: string; name: string; contactName: string | null; email: string | null; phone: string | null } & ShippingAddress;
   events: Array<{ id: string; fromStatus: JobStatus | null; toStatus: JobStatus; actorId: string | null; by: string | null; note: string | null; createdAt: string }>;
-  can: { assign: boolean; work: boolean; dispatch: boolean; parts: boolean; requestParts: boolean; bill: boolean };
+  can: { assign: boolean; work: boolean; dispatch: boolean; parts: boolean; requestParts: boolean; bill: boolean; accessories: boolean };
   /** The order this item came in with, and how many items it holds. */
   order: { id: string; number: string; items: number };
   /** The order's invoice. Null when not billed yet, and for people who do not bill. */
   invoice: InvoiceBrief | null;
   tests: Array<{ id: string; testedOn: string; testedBy: string | null; workDone: string | null; results: Record<TestItem, TestValue>; passed: boolean; createdAt: string }>;
   qrPrintLogs: Array<{ id: string; by: string | null; copies: number; printedAt: string }>;
-  parts: Array<{ id: string; qty: number; part: { id: string; name: string; sku: string; unit: string } }>;
+  /** chipMap: chips a chip map took from stock; they go back only by clearing them on the map. */
+  parts: Array<{ id: string; qty: number; part: { id: string; name: string; sku: string; unit: string }; chipMap: { id: string; label: string } | null }>;
   components: Array<{ id: string; component: string; serialNo: string | null; replacementSerialNo: string | null; workDone: string | null; result: "repaired" | "replaced" | "unchanged" }>;
   chipMaps: ChipMap[];
 }
@@ -339,7 +350,7 @@ export interface DeviceMatch {
   }>;
 }
 
-export interface DeviceHistory extends Omit<DeviceMatch, "matchedBoard" | "jobs"> {
+export interface DeviceHistory extends Omit<DeviceMatch, "matchedBoard" | "jobs">, PartHistory {
   hashrateTh: string | number | null;
   createdAt: string;
   jobs: Array<{
@@ -492,14 +503,30 @@ export interface BoardLayout {
 export interface ChipMap {
   id: string;
   label: string;
+  /** hb1 | hb2 | hb3 on a whole miner. */
+  slot: PartSlot | null;
+  /** The board's own record: set when the board is known, so its serial is not typed on the map. */
+  boardDeviceId: string | null;
   boardSerialNo: string | null;
   taasDesignId: string;
   designVersion: number;
   designName: string;
   layout: BoardLayout;
   chipStatus: Record<string, ChipState>;
+  /** The spare chip replaced chips are taken from stock as. Null: not taken from stock. */
+  chipPart: { id: string; name: string; sku: string } | null;
   note: string | null;
   updatedAt: string;
+}
+
+/** A spare chip in the catalog, with how many are left at the job's site (GET /jobs/:id/chip-parts). */
+export interface ChipPart {
+  id: string;
+  sku: string;
+  name: string;
+  left: number;
+  /** Listed for this miner model. */
+  fits: boolean;
 }
 
 export interface BoardDesignSummary {
@@ -559,28 +586,79 @@ export interface TrackingPage {
 }
 
 /** GET /boards/history: how often a board (by serial number) was repaired here and how many chips were replaced. */
-export interface BoardHistory {
-  serial: string;
+/** How a part was involved in a repair (part-history.ts in the API). */
+export type PartRole = "sent_in" | "worked_on" | "fitted" | "taken_out" | "present";
+
+/** One repair in a part's history, in full. */
+export interface PartRepair {
+  jobId: string;
+  number: string;
+  order: string;
+  status: JobStatus;
+  workType: WorkType | null;
+  canOpen: boolean;
+  role: PartRole;
+  /** Sent in or worked on: counts as a repair of this part. */
+  counts: boolean;
+  /** The miner's slot the part was in, when the job was on the miner. */
+  slot: PartSlot | null;
+  /** The job's device: the part itself, or the miner it was inside. */
+  device: { id: string; kind: DeviceKind; model: string; serialNo: string };
+  site: string;
+  technician: string | null;
+  receivedAt: string;
+  startedAt: string | null;
+  qcPassedAt: string | null;
+  dispatchedAt: string | null;
+  reportedFault: string | null;
+  workNote: string | null;
+  rejectReason: string | null;
+  chipsReplaced: number;
+  maps: Array<{
+    id: string;
+    label: string;
+    slot: PartSlot | null;
+    boardSerialNo: string | null;
+    designId: string;
+    designName: string;
+    layout: BoardLayout;
+    chipStatus: Record<string, ChipState>;
+    note: string | null;
+    updatedAt: string;
+    replaced: number[];
+    bad: number[];
+    suspect: number[];
+  }>;
+  components: Array<{ id: string; component: string; serialNo: string | null; replacementSerialNo: string | null; workDone: string | null; result: ComponentResult }>;
+  tests: Array<{ id: string; testedOn: string; testedBy: string | null; workDone: string | null; results: Partial<Record<TestItem, TestValue>>; passed: boolean }>;
+  parts: Array<{ id: string; qty: number; part: { name: string; sku: string } }>;
+  /** On a miner job the stock parts were for the whole machine, not only this part. */
+  partsForWholeMiner: boolean;
+  /** Empty for stock keepers. */
+  photos: JobPhoto[];
+  events: Array<{ id: string; fromStatus: JobStatus | null; toStatus: JobStatus; by: string | null; note: string | null; createdAt: string }>;
+}
+
+/** Repair history of anything with a serial (GET /boards/history, GET /devices/:id/history). */
+export interface PartHistory {
   repairs: number;
   chipsReplaced: number;
+  /** Distinct chip positions replaced. */
+  positions: number;
   lastAt: string | null;
+  daysSinceLast: number | null;
   /** True when repairs or chips replaced reach the company's limits (Company settings). */
   warn: boolean;
   limits: { repairs: number; chips: number };
-  devices: Array<{ id: string; kind: DeviceKind; model: string; serialNo: string; qrCode: string | null }>;
-  history: Array<{
-    jobId: string;
-    number: string;
-    status: JobStatus;
-    receivedAt: string;
-    device: { model: string; serialNo: string };
-    rejectReason: string | null;
-    canOpen: boolean;
-    chipsReplaced: number;
-    maps: Array<{ label: string; designId: string; designName: string; replaced: number[]; bad: number[] }>;
-  }>;
+  /** Newest first. Includes jobs where the part was only inside the miner (`counts` false). */
+  history: PartRepair[];
   /** A part: the miners it has been in, newest first. `to` is null while it is still inside. */
-  fittedIn: Array<{ minerModel: string; minerSerial: string; slot: PartSlot; from: string; to: string | null }>;
-  /** A whole miner: what is inside it now. */
-  parts: Array<{ slot: PartSlot; kind: DeviceKind; model: string; serialNo: string; since: string }>;
+  fittedIn: Array<{ minerId: string; minerModel: string; minerSerial: string; slot: PartSlot; from: string; to: string | null }>;
+  /** A whole miner: what has been inside it, now (`to` null) and before. */
+  parts: Array<{ slot: PartSlot; id: string; kind: DeviceKind; model: string; serialNo: string; since: string; to: string | null }>;
+}
+
+export interface BoardHistory extends PartHistory {
+  serial: string;
+  devices: Array<{ id: string; kind: DeviceKind; model: string; serialNo: string; qrCode: string | null; customer: { id: string; name: string } }>;
 }
