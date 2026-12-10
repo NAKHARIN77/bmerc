@@ -14,7 +14,8 @@ type Pos = { x: number; y: number }; // top-left of the button, in px from the t
 
 export function useDraggableDock(defaultClass: string) {
   const btn = useRef<HTMLButtonElement>(null);
-  const [pos, setPos] = useState<Pos | null>(null);
+  // The button's size and the window size are kept with the place, so rendering never reads the ref.
+  const [pos, setPos] = useState<(Pos & { w: number; h: number; vw: number; vh: number }) | null>(null);
   const [dragging, setDragging] = useState(false);
   const posRef = useRef<Pos | null>(null);
   const skipClick = useRef(false);
@@ -30,20 +31,33 @@ export function useDraggableDock(defaultClass: string) {
   };
   const place = (p: Pos | null) => {
     posRef.current = p;
-    setPos(p);
+    setPos(
+      p && {
+        ...p,
+        w: btn.current?.offsetWidth ?? 130,
+        h: btn.current?.offsetHeight ?? 56,
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+      },
+    );
   };
 
   useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
-      if (typeof saved?.x === "number" && typeof saved?.y === "number") place(clamp(saved));
-    } catch {
-      // A broken saved value just means the default corner.
-    }
+    // Read the saved place after the first paint (the button has its size by then).
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
+        if (typeof saved?.x === "number" && typeof saved?.y === "number") place(clamp(saved));
+      } catch {
+        // A broken saved value just means the default corner.
+      }
+    });
     const onResize = () => posRef.current && place(clamp(posRef.current));
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", onResize);
+    };
   }, []);
 
   function startDrag() {
@@ -100,14 +114,13 @@ export function useDraggableDock(defaultClass: string) {
   let containerClass = `fixed ${defaultClass} flex flex-col items-end`;
   let containerStyle: CSSProperties | undefined;
   if (pos) {
-    const w = btn.current?.offsetWidth ?? 130;
-    const h = btn.current?.offsetHeight ?? 56;
-    const left = pos.x + w / 2 < window.innerWidth / 2;
-    const top = pos.y + h / 2 < window.innerHeight / 2;
+    const { w, h, vw, vh } = pos;
+    const left = pos.x + w / 2 < vw / 2;
+    const top = pos.y + h / 2 < vh / 2;
     containerClass = `fixed flex ${top ? "flex-col-reverse" : "flex-col"} ${left ? "items-start" : "items-end"}`;
     containerStyle = {
-      ...(left ? { left: pos.x } : { right: window.innerWidth - pos.x - w }),
-      ...(top ? { top: pos.y } : { bottom: window.innerHeight - pos.y - h }),
+      ...(left ? { left: pos.x } : { right: vw - pos.x - w }),
+      ...(top ? { top: pos.y } : { bottom: vh - pos.y - h }),
     };
   }
 
