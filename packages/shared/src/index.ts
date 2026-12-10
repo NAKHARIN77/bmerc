@@ -20,10 +20,10 @@ export const ROLE_LABEL: Record<Role, string> = {
 
 export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
   // Same names as the columns of the technician board, so a status reads the same on every page.
-  todo: 'To Do',
-  in_repair: 'In Repair',
+  todo: 'In',
+  in_repair: 'In repair',
   waiting_parts: 'Waiting for Parts',
-  unrepairable: 'Cannot Repair',
+  unrepairable: 'Reject',
   qc_passed: 'Completed / QC',
   dispatched: 'Returned to customer',
 };
@@ -36,6 +36,24 @@ export const DEVICE_KIND_LABEL: Record<DeviceKind, string> = {
   hashboard: 'Hashboard',
   control_board: 'Control board',
   psu: 'PSU',
+  other: 'Other',
+};
+
+// Parts inside a whole miner (owner's feedback 2026-12-09, items 3 and 4). Same list as apps/api/src/jobs/assembly.ts.
+export const PART_SLOTS = ['hb1', 'hb2', 'hb3', 'ctrl', 'psu'] as const;
+export type PartSlot = (typeof PART_SLOTS)[number];
+export const PART_SLOT_LABEL: Record<PartSlot, string> = { hb1: 'Hashboard 1', hb2: 'Hashboard 2', hb3: 'Hashboard 3', ctrl: 'Control board', psu: 'PSU' };
+
+// How finished items go back to the customer (owner's feedback 2026-12-09, items 1 and 5).
+// Same list as apps/api/src/jobs/shipping.ts.
+export const CARRIERS = ['dhl', 'fedex', 'ups', 'thailand_post', 'pickup', 'other'] as const;
+export type Carrier = (typeof CARRIERS)[number];
+export const CARRIER_LABEL: Record<Carrier, string> = {
+  dhl: 'DHL',
+  fedex: 'FedEx',
+  ups: 'UPS',
+  thailand_post: 'Thailand Post',
+  pickup: 'Picked up by the customer',
   other: 'Other',
 };
 

@@ -12,15 +12,20 @@ import { Icon } from "@/components/icons";
 // Repair photos (owner's decision 2026-12-04): what is broken, what is being worked on, what was repaired.
 // Seen by technicians, head technicians, site managers and the company admin; the API enforces it.
 
-export const KINDS: Array<{ value: PhotoKind; label: string; hint: string; tone: "danger" | "warn" | "success" }> = [
+// As received and Packed (added 2026-12-10): the shop's proof of the device's state when it came in and how it left.
+export const KINDS: Array<{ value: PhotoKind; label: string; hint: string; tone: "danger" | "warn" | "success" | "info" | "navy" }> = [
+  { value: "received", label: "As received", hint: "How it arrived", tone: "info" },
   { value: "damage", label: "Damage", hint: "Where it is broken", tone: "danger" },
-  { value: "in_progress", label: "In progress", hint: "What is being repaired now", tone: "warn" },
+  { value: "in_progress", label: "In progress", hint: "Being repaired", tone: "warn" },
   { value: "repaired", label: "Repaired", hint: "What was repaired", tone: "success" },
+  { value: "packed", label: "Packed", hint: "In the box to send back", tone: "navy" },
 ];
 const KIND = Object.fromEntries(KINDS.map((k) => [k.value, k])) as Record<PhotoKind, (typeof KINDS)[number]>;
 const PARTS = ["Hashboard 1", "Hashboard 2", "Hashboard 3", "Control board", "Power supply", "Cooling fans", "Whole miner"];
 
 const KIND_STYLE: Record<PhotoKind, string> = {
+  received: "bg-[#e7eefe] text-info ring-info",
+  packed: "bg-soft text-navy ring-navy",
   damage: "bg-[#fde8e8] text-danger ring-danger",
   in_progress: "bg-[#fef3c7] text-warn ring-warn",
   repaired: "bg-[#d1fae5] text-success ring-success",

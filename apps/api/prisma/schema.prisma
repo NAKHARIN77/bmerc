@@ -52,6 +52,9 @@ model Company {
   country        String? // ISO 3166-1 alpha-2; decides the VAT on plan invoices. Required at signup.
   currency       String        @default("USD") // ISO 4217, for repair invoices to the company's own customers
   taxRateBps     Int           @default(0) @map("tax_rate_bps") // tax on repair invoices, basis points (700 = 7%)
+  // Board repair history warning: a board with this many earlier repairs, or chips replaced, gets a warning.
+  boardWarnRepairs Int         @default(3) @map("board_warn_repairs")
+  boardWarnChips   Int         @default(30) @map("board_warn_chips")
   status         CompanyStatus @default(active)
   createdAt      DateTime      @default(now()) @map("created_at")
   updatedAt      DateTime      @updatedAt @map("updated_at")
@@ -68,6 +71,7 @@ model Company {
   minerModels  MinerModel[]
   auditLogs    AuditLog[]
   counters     Counter[]
+  orderTracking OrderTracking[]
 
   @@map("companies")
 }
@@ -442,10 +446,36 @@ model Device {
   customer   Customer    @relation(fields: [customerId], references: [id])
   minerModel MinerModel? @relation(fields: [minerModelId], references: [id])
   jobs       Job[]
+  // A whole miner: the parts inside it, now and before. A part: the miners it has been in.
+  parts      DevicePart[] @relation("PartParent")
+  fittedIn   DevicePart[] @relation("PartPart")
 
   @@unique([companyId, kind, serialNo])
   @@index([companyId, serialNo])
   @@map("devices")
+}
+
+// A hashboard, control board or PSU inside a whole miner, from fitted_at until removed_at (owner's feedback
+// 2026-12-09, items 3 and 4). Never deleted, so a board moved to another machine keeps where it was.
+// One open row per part and per (miner, slot): partial unique indexes in the migration.
+model DevicePart {
+  id          String    @id @default(uuid()) @db.Uuid
+  companyId   String    @map("company_id") @db.Uuid
+  parentId    String    @map("parent_id") @db.Uuid
+  partId      String    @map("part_id") @db.Uuid
+  slot        String // hb1, hb2, hb3, ctrl, psu
+  jobId       String?   @map("job_id") @db.Uuid
+  fittedAt    DateTime  @default(now()) @map("fitted_at")
+  removedAt   DateTime? @map("removed_at")
+  createdById String?   @map("created_by_id") @db.Uuid
+
+  parent Device @relation("PartParent", fields: [parentId], references: [id], onDelete: Cascade)
+  part   Device @relation("PartPart", fields: [partId], references: [id], onDelete: Cascade)
+  job    Job?   @relation(fields: [jobId], references: [id])
+
+  @@index([companyId, parentId])
+  @@index([companyId, partId])
+  @@map("device_parts")
 }
 
 // What a customer sends in at one time: one order holds one or more items, and each item is a Job (one device,
@@ -469,11 +499,51 @@ model RepairOrder {
   // A voided invoice stays on record; a new one can then be issued. At most one not-void invoice per order
   // (partial unique index job_invoices_one_live_per_order in the migration).
   invoices JobInvoice[]
+  tracking OrderTracking?
+  shipments Shipment[]
 
   @@unique([companyId, number])
   @@index([companyId, customerId])
   @@index([companyId, siteId])
   @@map("repair_orders")
+}
+
+// One parcel (or pickup) taking finished items of an order back to the customer (owner's feedback 2026-12-09).
+// Carrier, tracking number and boxes can be filled in later, when the courier gives the number.
+model Shipment {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  orderId     String   @map("order_id") @db.Uuid
+  carrier     String? // dhl, fedex, ups, thailand_post, pickup, other; null on returns made before shipments existed
+  trackingNo  String?  @map("tracking_no")
+  address     String? // the delivery address on the day, one line per row
+  boxes       Int?
+  note        String?
+  shippedAt   DateTime @default(now()) @map("shipped_at")
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  order RepairOrder @relation(fields: [orderId], references: [id])
+  jobs  Job[]
+
+  @@index([companyId, orderId])
+  @@index([companyId, trackingNo])
+  @@map("shipments")
+}
+
+// The customer's tracking link for an order (no login). One per order, the same link in every email.
+// No RLS (see the migration): the public page finds the order by token before it knows the company.
+model OrderTracking {
+  orderId   String   @id @map("order_id") @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  token     String   @unique
+  createdAt DateTime @default(now()) @map("created_at")
+
+  order   RepairOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  company Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@map("order_tracking")
 }
 
 model Job {
@@ -496,11 +566,13 @@ model Job {
   receivedAt         DateTime    @default(now()) @map("received_at")
   qcPassedAt         DateTime?   @map("qc_passed_at")
   dispatchedAt       DateTime?   @map("dispatched_at")
+  shipmentId         String?     @map("shipment_id") @db.Uuid // the shipment it went back to the customer in
   createdAt          DateTime    @default(now()) @map("created_at")
   updatedAt          DateTime    @updatedAt @map("updated_at")
 
   company     Company         @relation(fields: [companyId], references: [id])
   order       RepairOrder     @relation(fields: [orderId], references: [id])
+  shipment    Shipment?       @relation(fields: [shipmentId], references: [id])
   device      Device          @relation(fields: [deviceId], references: [id])
   customer    Customer        @relation(fields: [customerId], references: [id])
   site        Site            @relation(fields: [siteId], references: [id])
@@ -517,6 +589,7 @@ model Job {
   partRequests PartRequest[]
   chipMaps     JobChipMap[]
   photos       JobPhoto[]
+  deviceParts  DevicePart[]
 
   @@unique([companyId, number])
   @@index([companyId, status])
@@ -907,7 +980,7 @@ model JobPhoto {
   id           String   @id @default(uuid()) @db.Uuid
   companyId    String   @map("company_id") @db.Uuid
   jobId        String   @map("job_id") @db.Uuid
-  kind         String // damage | in_progress | repaired
+  kind         String // received | damage | in_progress | repaired | packed
   component    String? // e.g. "Hashboard 2"
   caption      String?
   storageKey   String   @map("storage_key")

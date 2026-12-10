@@ -3,14 +3,14 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { useSession } from "@/lib/session";
 import type { Assignee, CustomerRow, MinerModel, Page, Site } from "@/lib/types";
 import { NoAccess } from "@/components/app-shell";
 import { ItemFields, itemBody, newItem, sortErrors, type ItemDraft, type ItemErrors } from "@/components/order-item-fields";
 import { itemsLabel } from "@/components/order-bits";
-import { Alert, Button, ButtonLink, Card, Field, Loading, PageHeader, Select, Textarea } from "@/components/ui";
+import { Alert, Button, ButtonLink, Card, Field, Input, Loading, PageHeader, Select, Textarea } from "@/components/ui";
 
 /** Receive what a customer sent: pick the customer and site once, then list every item in the delivery. */
 export function NewOrderPage() {
@@ -31,6 +31,12 @@ function OrderForm({ customers, sites }: { customers: CustomerRow[]; sites: Site
   const [customerId, setCustomerId] = useState(customers.find((c) => c.id === params.get("customer"))?.id ?? customers[0]?.id ?? "");
   const [siteId, setSiteId] = useState(sites.find((x) => x.id === params.get("site"))?.id ?? sites[0]?.id ?? "");
   const [note, setNote] = useState("");
+  // The tracking link goes to the customer's email, so a customer saved without one gets it here.
+  // Admins and site managers see the email in the list; others learn it is missing from the API.
+  const [customerEmail, setCustomerEmail] = useState("");
+  const [askedEmailFor, setAskedEmailFor] = useState<string | null>(null);
+  const picked = customers.find((c) => c.id === customerId);
+  const needEmail = picked?.email === null || askedEmailFor === customerId;
   const [items, setItems] = useState<ItemDraft[]>(() => [newItem()]);
   const models = useApi<MinerModel[]>("/miner-models");
   const assignees = useApi<Assignee[]>(siteId ? `/jobs/assignees?siteId=${siteId}` : null);
@@ -51,10 +57,23 @@ function OrderForm({ customers, sites }: { customers: CustomerRow[]; sites: Site
     try {
       const order = await api<{ id: string }>("/orders", {
         method: "POST",
-        body: { customerId, siteId, note: note.trim() || null, items: items.map((it) => itemBody(it, models.data ?? [])) },
+        body: {
+          customerId,
+          siteId,
+          ...(needEmail && customerEmail.trim() ? { customerEmail: customerEmail.trim() } : {}),
+          note: note.trim() || null,
+          items: items.map((it) => itemBody(it, models.data ?? [])),
+        },
       });
       router.replace(`/orders/${order.id}?received=1`);
     } catch (err) {
+      if (err instanceof ApiError && err.code === "CUSTOMER_EMAIL_REQUIRED") {
+        setAskedEmailFor(customerId);
+        setFields({ customerEmail: "Add the customer's email. The tracking link is sent there." });
+        setError(null);
+        setBusy(false);
+        return;
+      }
       const sorted = sortErrors(err);
       setRows(sorted.rows);
       setFields(sorted.fields);
@@ -129,6 +148,17 @@ function OrderForm({ customers, sites }: { customers: CustomerRow[]; sites: Site
               )}
             </Field>
           </div>
+          {needEmail && (
+            <Field
+              label={`Customer email (${picked?.name ?? "customer"} has none yet)`}
+              error={fields.customerEmail}
+              hint="Required. Saved on the customer. The tracking link and repair updates are sent here."
+            >
+              {(id) => (
+                <Input id={id} type="email" value={customerEmail} onChange={(e) => setCustomerEmail(e.target.value)} placeholder="name@company.com" required autoComplete="off" />
+              )}
+            </Field>
+          )}
           <Field label="Note for the whole order (optional)" error={fields.note}>
             {(id) => <Textarea id={id} className="h-[68px]" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Customer picks up on Friday. Call before any part over 2,000." />}
           </Field>

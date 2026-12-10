@@ -136,7 +136,7 @@ function TestForm({ job: j, reload }: { job: JobDetail; reload: () => void }) {
               </div>
             ))}
           </div>
-          <p className="mt-3 text-xs leading-relaxed text-muted">If every item is Pass, the job moves to Completed / QC. Any Fail sends it back to In Repair.</p>
+          <p className="mt-3 text-xs leading-relaxed text-muted">If every item is Pass, the job moves to Completed / QC. Any Fail sends it back to In repair.</p>
           {error && (
             <div className="mt-3">
               <Alert>{error}</Alert>

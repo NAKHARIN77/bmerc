@@ -8,6 +8,7 @@ import { fmtDate } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import type { DeviceMatch } from "@/lib/types";
 import { NoAccess } from "@/components/app-shell";
+import { BoardHistoryNote, useBoardHistory } from "@/components/board-history";
 import { Button, ButtonLink, Card, CellLink, ErrorState, Input, Loading, PageHeader, Table } from "@/components/ui";
 
 const PAY = { unpaid: "Unpaid", partial: "Part paid", paid: "Paid", void: "Void" } as const;
@@ -20,6 +21,8 @@ export function DevicesPage() {
   const [text, setText] = useState("");
   const [serial, setSerial] = useState("");
   const found = useApi<DeviceMatch[]>(me.role && serial.length >= 2 ? `/devices/search?serial=${encodeURIComponent(serial)}` : null);
+  // A board serial also gets its chip repair count (and the high repair warning), with a link to its full history.
+  const board = useBoardHistory(me.role ? serial : null);
   if (!me.role) return <NoAccess />;
 
   return (
@@ -47,6 +50,7 @@ export function DevicesPage() {
           </Button>
         </form>
       </Card>
+      {serial && <div className="max-w-[960px]"><BoardHistoryNote h={board} /></div>}
       {!serial ? null : found.error ? (
         <ErrorState error={found.error} onRetry={found.reload} />
       ) : !found.data ? (

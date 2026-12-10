@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import { z } from 'zod';
 import { DbService } from '../db/db.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { TrackingService } from '../tracking/tracking.service.js';
 import { conflict, forbidden, notFound, parse } from '../common/http.js';
 import { uuid } from '../common/paging.js';
 import { CurrentUser, Roles } from '../auth/decorators.js';
@@ -44,6 +45,7 @@ export class PartRequestsController {
   constructor(
     private readonly db: DbService,
     private readonly audit: AuditService,
+    private readonly tracking: TrackingService,
   ) {}
 
   /** Ask for parts for a job. */
@@ -67,6 +69,7 @@ export class PartRequestsController {
       else await tx.jobEvent.create({ data: { companyId: me.companyId!, jobId: job.id, fromStatus: job.status, toStatus: job.status, actorId: me.id, note: `Asked for ${what}` } });
       return { r, job };
     });
+    if (out.job.status === 'in_repair') this.tracking.notify(me.companyId, 'update', [out.job.id]); // now waiting for parts
     await this.audit.log({ companyId: me.companyId, actorUserId: me.id, action: 'part_request.created', entityType: 'part_request', entityId: out.r.id, after: { jobId: out.job.id, ...b }, ip: req.ip });
     return out.r;
   }

@@ -7,6 +7,7 @@ import { qs, useDebounced } from "@/lib/use-debounced";
 import { fmtDateTime } from "@/lib/format";
 import type { BoardDesignSummary, ChipMap, ChipState, JobDetail } from "@/lib/types";
 import { Alert, Button, Card, Field, FoldCard, Input, Loading, Textarea } from "./ui";
+import { BoardHistoryNote, useBoardHistory } from "./board-history";
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(" ");
 
@@ -91,6 +92,7 @@ function AddChipMap({ jobId, defaultLabel, onCancel, onCreated }: { jobId: strin
   const [picked, setPicked] = useState<BoardDesignSummary | null>(null);
   const [label, setLabel] = useState(defaultLabel);
   const [serial, setSerial] = useState("");
+  const history = useBoardHistory(serial, jobId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -112,8 +114,11 @@ function AddChipMap({ jobId, defaultLabel, onCancel, onCreated }: { jobId: strin
       <div className="grid gap-x-4 sm:grid-cols-3">
         <Field label="Find board">{(id) => <Input id={id} placeholder="Board name, e.g. S19" value={search} onChange={(e) => setSearch(e.target.value)} />}</Field>
         <Field label="Label">{(id) => <Input id={id} value={label} maxLength={60} onChange={(e) => setLabel(e.target.value)} />}</Field>
-        <Field label="Board serial number (optional)">{(id) => <Input id={id} value={serial} maxLength={120} onChange={(e) => setSerial(e.target.value)} />}</Field>
+        <Field label="Board serial number" hint="Type or scan it: the board's repair history follows it from job to job.">
+          {(id) => <Input id={id} value={serial} maxLength={120} autoComplete="off" onChange={(e) => setSerial(e.target.value)} />}
+        </Field>
       </div>
+      <BoardHistoryNote h={history} before />
       {designs.error && <Alert>{errorMessage(designs.error)}</Alert>}
       {!designs.data && !designs.error && <Loading label="Loading boards from TAAS…" />}
       {designs.data && (
@@ -154,12 +159,17 @@ function AddChipMap({ jobId, defaultLabel, onCancel, onCreated }: { jobId: strin
 function ChipMapEditor({ jobId, map, editable, onSaved }: { jobId: string; map: ChipMap; editable: boolean; onSaved: () => void }) {
   const [status, setStatus] = useState<Record<string, ChipState>>(map.chipStatus ?? {});
   const [note, setNote] = useState(map.note ?? "");
+  const [serial, setSerial] = useState(map.boardSerialNo ?? "");
   const [tool, setTool] = useState<ChipState | "ok">("bad");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const dirty = JSON.stringify(status) !== JSON.stringify(map.chipStatus ?? {}) || note !== (map.note ?? "");
+  const dirty = JSON.stringify(status) !== JSON.stringify(map.chipStatus ?? {}) || note !== (map.note ?? "") || serial.trim() !== (map.boardSerialNo ?? "");
   const { grid, chips, tempSensors } = map.layout;
   const temps = new Map(tempSensors.map((t) => [`${t.col},${t.row}`, t.index]));
+  // Earlier repairs of this board (other jobs): their replaced chips are outlined on the map, when drawn on the same
+  // board design, so a chip that fails again in a spot already reworked stands out.
+  const history = useBoardHistory(map.boardSerialNo, jobId);
+  const earlier = new Set((history?.history ?? []).flatMap((r) => r.maps.filter((m) => m.designId === map.taasDesignId).flatMap((m) => m.replaced)));
   const counts = Object.values(status).reduce<Record<string, number>>((acc, s) => ({ ...acc, [s]: (acc[s] ?? 0) + 1 }), {});
 
   function tap(num: number) {
@@ -176,7 +186,7 @@ function ChipMapEditor({ jobId, map, editable, onSaved }: { jobId: string; map: 
     setBusy(true);
     setError(null);
     try {
-      await api(`/jobs/${jobId}/chip-maps/${map.id}`, { method: "PUT", body: { chipStatus: status, note: note || null } });
+      await api(`/jobs/${jobId}/chip-maps/${map.id}`, { method: "PUT", body: { chipStatus: status, note: note || null, boardSerialNo: serial.trim() || null } });
       onSaved();
     } catch (e) {
       setError(errorMessage(e));
@@ -218,6 +228,13 @@ function ChipMapEditor({ jobId, map, editable, onSaved }: { jobId: string; map: 
         </div>
       </div>
 
+      <BoardHistoryNote h={history} before className="mt-3" />
+      {earlier.size > 0 && (
+        <p className="mt-2 inline-flex items-center gap-1.5 text-sm text-muted">
+          <span className="h-3 w-3 rounded-sm border-2 border-dashed border-navy" aria-hidden /> Replaced in an earlier repair: <b className="text-ink">{earlier.size}</b>
+        </p>
+      )}
+
       {editable && (
         <div className="mt-3 flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Mark chips as">
           <span className="text-xs font-medium text-muted">Tap a chip to mark it:</span>
@@ -249,7 +266,7 @@ function ChipMapEditor({ jobId, map, editable, onSaved }: { jobId: string; map: 
               <button
                 key={c.num}
                 type="button"
-                title={`Chip ${c.num}${s ? ` · ${STATE[s].label}` : ""}${t ? ` · T${t}` : ""}`}
+                title={`Chip ${c.num}${s ? ` · ${STATE[s].label}` : ""}${earlier.has(c.num) ? " · replaced in an earlier repair" : ""}${t ? ` · T${t}` : ""}`}
                 onClick={() => tap(c.num)}
                 disabled={!editable}
                 style={{ gridColumn: c.col + 1, gridRow: c.row + 1 }}
@@ -258,6 +275,7 @@ function ChipMapEditor({ jobId, map, editable, onSaved }: { jobId: string; map: 
                   s ? STATE[s].cell : "bg-soft text-ink",
                   editable && !s && "hover:bg-line",
                   t !== undefined && "ring-2 ring-info ring-offset-1",
+                  earlier.has(c.num) && "outline-2 outline-offset-1 outline-dashed outline-navy",
                 )}
               >
                 {c.num}
@@ -271,6 +289,9 @@ function ChipMapEditor({ jobId, map, editable, onSaved }: { jobId: string; map: 
       {editable ? (
         <>
           <div className="mt-2 max-w-xl">
+            <Field label="Board serial number" hint={map.boardSerialNo ? undefined : "Add it so this board's repair history follows it to its next repair."}>
+              {(id) => <Input id={id} value={serial} maxLength={120} autoComplete="off" onChange={(e) => setSerial(e.target.value)} />}
+            </Field>
             <Field label="Note">{(id) => <Textarea id={id} value={note} maxLength={2000} placeholder="e.g. Reballed chip 12, replaced 40 and 41" onChange={(e) => setNote(e.target.value)} />}</Field>
           </div>
           {error && <Alert>{error}</Alert>}
@@ -279,7 +300,7 @@ function ChipMapEditor({ jobId, map, editable, onSaved }: { jobId: string; map: 
               Save chip map
             </Button>
             {dirty && (
-              <Button variant="secondary" onClick={() => { setStatus(map.chipStatus ?? {}); setNote(map.note ?? ""); }} disabled={busy}>
+              <Button variant="secondary" onClick={() => { setStatus(map.chipStatus ?? {}); setNote(map.note ?? ""); setSerial(map.boardSerialNo ?? ""); }} disabled={busy}>
                 Undo changes
               </Button>
             )}

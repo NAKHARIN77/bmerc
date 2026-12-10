@@ -17,10 +17,10 @@ import { JobViews } from "@/components/job-views";
 import { Alert, Button, ButtonLink, Card, PageHeader, Select, Textarea } from "@/components/ui";
 
 const COLS: Array<[Exclude<JobStatus, "dispatched">, string]> = [
-  ["todo", "To Do (Queued)"],
-  ["in_repair", "In Repair"],
+  ["todo", "In (queued)"],
+  ["in_repair", "In repair"],
   ["waiting_parts", "Waiting for Parts"],
-  ["unrepairable", "Cannot Repair"],
+  ["unrepairable", "Reject"],
   ["qc_passed", "Completed / QC"],
 ];
 // Same rules as the API (design doc section 6); checked here only so a bad drop is refused without a round trip.
@@ -44,9 +44,9 @@ function whyNot(job: JobRow, to: JobStatus): string {
   const n = job.number;
   if (job.status === "qc_passed" || job.status === "unrepairable")
     return `${n} is finished. It can only go back to the customer, and only an admin, site manager or head technician can do that (the button on its card).`;
-  if (job.status === "todo") return `${n} has not been started. Move it to In Repair first.`;
-  if (to === "todo") return `${n} is already being worked on, so it cannot go back to To Do. A manager or head technician can hand it to someone else on the job page.`;
-  if (job.status === "waiting_parts") return `${n} is waiting for parts. Move it back to In Repair first.`;
+  if (job.status === "todo") return `${n} has not been started. Move it to In repair first.`;
+  if (to === "todo") return `${n} is already being worked on, so it cannot go back to In. A manager or head technician can hand it to someone else on the job page.`;
+  if (job.status === "waiting_parts") return `${n} is waiting for parts. Move it back to In repair first.`;
   return `${n} cannot move straight to that column.`;
 }
 
@@ -209,10 +209,10 @@ export function BoardPage() {
       {ask && (
         <Card className="mb-4 max-w-[640px]">
           <b>
-            {ask.job.number} → {ask.to === "waiting_parts" ? "Waiting for Parts" : "Cannot Repair"}
+            {ask.job.number} → {ask.to === "waiting_parts" ? "Waiting for Parts" : "Reject"}
           </b>
           <label htmlFor="ask-note" className="mb-1.5 mt-3 block text-xs font-medium text-muted">
-            {ask.to === "waiting_parts" ? "Which parts are you waiting for?" : "Why can it not be repaired? (required)"}
+            {ask.to === "waiting_parts" ? "Which parts are you waiting for?" : "Reason for the reject, e.g. cannot be repaired (required)"}
           </label>
           <Textarea id="ask-note" value={note} onChange={(e) => setNote(e.target.value)} autoFocus />
           <div className="mt-2 flex gap-2.5">
@@ -310,7 +310,7 @@ function JobCard(props: {
   else if (j.status === "unrepairable")
     extra = (
       <>
-        <div className="my-2.5 text-xs font-semibold text-danger">Cannot be repaired. Reason logged. Waiting for an admin to return it to the customer.</div>
+        <div className="my-2.5 text-xs font-semibold text-danger">Rejected. Reason logged. Waiting for an admin to return it to the customer.</div>
         {canDispatch && (
           <Button className={btn} busy={busy} onClick={(e) => (stop(e), void move(j, "dispatched"))}>
             Return to customer
@@ -335,9 +335,9 @@ function JobCard(props: {
             Request Parts
           </Button>
         )}
-        {/* Same as dragging to "Cannot Repair"; dragging is awkward on touch screens and touchpads. */}
+        {/* Same as dragging to "Reject"; dragging is awkward on touch screens and touchpads. */}
         <Button className={btn} variant="danger" busy={busy} onClick={(e) => (stop(e), askFor(j, "unrepairable"))}>
-          Cannot repair
+          Reject
         </Button>
       </>
     );

@@ -14,7 +14,8 @@ const text = (max: number) => z.string().trim().max(max).nullable().optional();
 const CustomerBody = z.object({
   name: z.string().trim().min(2).max(200),
   contactName: text(200),
-  email: z.email().nullable().optional(),
+  // Required (owner's decision 2026-12-10): the customer's tracking link and status emails go here.
+  email: z.string().trim().max(200).pipe(z.email()),
   phone: text(50),
   country: text(100),
   addressLine1: text(200),

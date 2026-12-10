@@ -84,7 +84,7 @@ function NeedsAttention() {
     queued(j)
       ? `NO TECHNICIAN FOR ${waited(j)} ${waited(j) === 1 ? "DAY" : "DAYS"}`
       : j.status === "unrepairable"
-      ? "Cannot repair"
+      ? "REJECTED"
       : j.priority === "urgent"
         ? "URGENT"
         : j.priority === "high"

@@ -28,7 +28,7 @@ export function FaultBox({ fault, unrepairable }: { fault: string | null; unrepa
     <div className="flex flex-col gap-1.5 border-l-[3px] border-danger pl-3">
       <div className="text-xs text-muted">Reported fault</div>
       <div className="text-[15px] font-semibold text-ink">{fault ?? "Not given"}</div>
-      {unrepairable && <div className="text-sm text-danger">Cannot repair: {unrepairable}</div>}
+      {unrepairable && <div className="text-sm text-danger">Reject: {unrepairable}</div>}
     </div>
   );
 }

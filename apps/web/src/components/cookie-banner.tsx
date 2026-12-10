@@ -46,7 +46,7 @@ export function CookieBanner() {
   };
 
   return (
-    <div role="dialog" aria-label="Cookies on this site" className="fixed inset-x-3 bottom-3 z-[60] sm:inset-x-auto sm:bottom-5 sm:left-5 sm:w-[520px]">
+    <div role="dialog" aria-label="Cookies on this site" className="fixed inset-x-3 bottom-3 z-[60] print:hidden sm:inset-x-auto sm:bottom-5 sm:left-5 sm:w-[520px]">
       <div className="rounded-2xl border border-line bg-white p-5 shadow-[0_12px_40px_rgba(2,36,72,.18)]">
         <div className="flex gap-4">
           <span className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[#e6f0f8] text-info" aria-hidden="true">

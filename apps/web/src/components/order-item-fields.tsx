@@ -9,6 +9,9 @@ import { fmtDate } from "@/lib/format";
 import type { Assignee, DeviceMatch, MinerModel } from "@/lib/types";
 import { MinerSpec } from "./miner-spec";
 import { Button, Field, Input, Select, Textarea } from "./ui";
+import { BoardHistoryNote, useBoardHistory } from "@/components/board-history";
+import { PartSerialFields, emptyParts, typedParts, type PartSerials } from "@/components/assembly";
+import { useState } from "react";
 
 // One device in an order, as typed at intake. Used when a new order is received and when an item is added
 // to an order later, so both forms ask the same questions in the same order.
@@ -24,6 +27,8 @@ export interface ItemDraft {
   reportedFault: string;
   priority: JobPriority;
   assigneeId: string;
+  /** A whole miner: serials of the parts inside (optional at intake). */
+  parts: PartSerials;
 }
 
 let nextKey = 1;
@@ -37,6 +42,7 @@ export const newItem = (like?: ItemDraft): ItemDraft => ({
   reportedFault: like?.reportedFault ?? "",
   priority: like?.priority ?? "normal",
   assigneeId: like?.assigneeId ?? "",
+  parts: emptyParts(),
 });
 
 const modelOf = (models: MinerModel[], name: string) => models.find((m) => m.name.toLowerCase() === name.trim().toLowerCase()) ?? null;
@@ -51,6 +57,7 @@ export const itemBody = (d: ItemDraft, models: MinerModel[]) => ({
   reportedFault: d.reportedFault.trim(),
   priority: d.priority,
   assigneeId: d.assigneeId || null,
+  ...(d.kind === "miner" && typedParts(d.parts) ? { parts: typedParts(d.parts) } : {}),
 });
 
 export type ItemErrors = Partial<Record<keyof ItemDraft | "row", string>>;
@@ -136,6 +143,8 @@ export function ItemFields({ item, title, onChange, onRemove, models, assignees,
         </Field>
       </div>
       <SeenBefore kind={item.kind} serial={item.serialNo} />
+      <BoardRepairs serial={item.serialNo} />
+      {item.kind === "miner" && <PartsInside value={item.parts} onChange={(parts) => onChange({ parts })} />}
       <Field label="Reported fault" error={errors.reportedFault}>
         {(id) => <Textarea id={id} className="h-[68px]" placeholder="What the customer says is wrong with this item" value={item.reportedFault} onChange={(e) => onChange({ reportedFault: e.target.value })} />}
       </Field>
@@ -167,6 +176,36 @@ export function ItemFields({ item, title, onChange, onRemove, models, assignees,
       </div>
     </div>
   );
+}
+
+/**
+ * Serials of the boards and PSU inside a whole miner. Optional here: the technician can type them on the job
+ * (owner's decision 2026-12-10). Closed until opened, so it does not slow down a quick intake.
+ */
+function PartsInside({ value, onChange }: { value: PartSerials; onChange: (v: PartSerials) => void }) {
+  const typed = Object.values(value).filter((v) => v.trim()).length;
+  const [open, setOpen] = useState(typed > 0);
+  return (
+    <div className="mb-3 rounded-lg border border-line bg-white px-3 py-2">
+      <button type="button" className="flex w-full items-center justify-between gap-3 py-1 text-left text-sm" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span>
+          <b className="text-ink">Serial numbers of the parts inside</b> <span className="text-muted">(optional{typed ? `, ${typed} typed` : ""})</span>
+        </span>
+        <span className="text-info">{open ? "Hide" : "Add"}</span>
+      </button>
+      {open && (
+        <div className="mt-2">
+          <p className="mb-2 text-[13px] text-muted">Hashboards, control board and PSU. Skip any you do not have now; the technician can add them on the job.</p>
+          <PartSerialFields value={value} onChange={onChange} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Chips replaced on this board in earlier repairs, and a warning when it was repaired a lot (Company settings). */
+function BoardRepairs({ serial }: { serial: string }) {
+  return <BoardHistoryNote h={useBoardHistory(serial)} before />;
 }
 
 /**
