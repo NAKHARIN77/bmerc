@@ -86,8 +86,8 @@ function CustomerForm({ customer }: { customer: CustomerDetail | null }) {
         <Field label="Contact person" error={fields.contactName}>
           {(id) => <Input id={id} name="contactName" defaultValue={customer?.contactName ?? ""} placeholder="Full name" />}
         </Field>
-        <Field label="Email" error={fields.email}>
-          {(id) => <Input id={id} name="email" type="email" defaultValue={customer?.email ?? ""} placeholder="name@company.com" />}
+        <Field label="Email" error={fields.email} hint="Required. The customer's tracking link and repair updates are sent here.">
+          {(id) => <Input id={id} name="email" type="email" defaultValue={customer?.email ?? ""} placeholder="name@company.com" required />}
         </Field>
         <Field label="Phone" error={fields.phone}>
           {(id) => <Input id={id} name="phone" type="tel" defaultValue={customer?.phone ?? ""} />}

@@ -5,6 +5,20 @@ export interface MailMessage {
   to: string;
   subject: string;
   text: string;
+  /** Where replies go, e.g. the repair company's own email on a customer's tracking email. */
+  replyTo?: string;
+  /**
+   * The name the customer sees as the sender, e.g. the repair shop's: it shows as "Siam Hash Repair via BMERC".
+   * The address stays MAIL_FROM's, so the email still passes the sending domain's checks (SPF, DKIM).
+   */
+  fromName?: string;
+}
+
+/** MAIL_FROM with another display name. Nodemailer quotes the name, so commas or quotes in it are safe. */
+export function senderAs(mailFrom: string, name: string) {
+  const address = /<([^>]+)>/.exec(mailFrom)?.[1] ?? mailFrom.trim();
+  const clean = name.replace(/[\r\n<>"]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+  return { name: `${clean} via BMERC`, address };
 }
 
 /**
@@ -39,9 +53,10 @@ export class MailService {
     if (this.sent.length > 100) this.sent.shift();
     const t = this.transporter();
     if (t) {
-      const from = process.env.MAIL_FROM ?? 'BMERC <no-reply@localhost>';
+      const mailFrom = process.env.MAIL_FROM ?? 'BMERC <no-reply@localhost>';
+      const from = msg.fromName?.trim() ? senderAs(mailFrom, msg.fromName) : mailFrom;
       try {
-        await t.sendMail({ from, to: msg.to, subject: msg.subject, text: msg.text });
+        await t.sendMail({ from, to: msg.to, subject: msg.subject, text: msg.text, ...(msg.replyTo ? { replyTo: msg.replyTo } : {}) });
       } catch (e) {
         // The invite or reset is already saved; the person can ask for it again. Do not fail the request.
         this.logger.error(`Email to ${msg.to} ("${msg.subject}") failed: ${(e as Error).message}`);
@@ -55,7 +70,7 @@ export class MailService {
       this.logger.warn(`No mail provider configured (SMTP_URL); email to ${msg.to} ("${msg.subject}") was not delivered`);
       return false;
     }
-    if (!process.env.VITEST) this.logger.log(`To: ${msg.to}\nSubject: ${msg.subject}\n\n${msg.text}`);
+    if (!process.env.VITEST) this.logger.log(`${msg.fromName ? `From: ${msg.fromName} via BMERC\n` : ''}To: ${msg.to}\nSubject: ${msg.subject}\n\n${msg.text}`);
     return false;
   }
 }

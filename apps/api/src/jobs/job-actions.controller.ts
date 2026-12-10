@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import { z } from 'zod';
 import { DbService } from '../db/db.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { TrackingService } from '../tracking/tracking.service.js';
 import { conflict, forbidden, notFound, parse } from '../common/http.js';
 import { uuid } from '../common/paging.js';
 import { limitsFor } from '../common/limits.js';
@@ -14,14 +15,15 @@ import { REPEAT_DAYS, creditsFor } from '../common/credits.js';
 import type { TenantTx } from '../prisma/tenant.js';
 import { moveStock } from '../stock/ledger.js';
 import { canAssign, canDispatch, canReceive, canUseParts, canWork } from './permissions.js';
+import { addressText } from './shipping.js';
 import { canMove, newQrCode } from './workflow.js';
-import { ItemBody, assertAssignee, assertCanReceive, intakeContext, openOrder, receiveItem } from './intake.js';
+import { CustomerEmail, ItemBody, assertAssignee, assertCanReceive, intakeContext, openOrder, receiveItem } from './intake.js';
 import { workTypeOf } from './work-type.js';
 
 const text = (max: number) => z.string().trim().max(max);
 
 // One device with its customer and site: the old single-device intake. It opens an order with one item.
-const ReceiveBody = ItemBody.extend({ customerId: z.uuid(), siteId: z.uuid() });
+const ReceiveBody = ItemBody.extend({ customerId: z.uuid(), siteId: z.uuid(), customerEmail: CustomerEmail });
 const AssignBody = z.object({ assigneeId: z.uuid().nullable() });
 const TransitionBody = z.object({ to: z.enum(JobStatus), note: text(2000).optional(), reason: text(2000).optional() });
 const NoteBody = z.object({ workNote: text(4000).nullable() });
@@ -49,13 +51,14 @@ const TestBody = z.object({
 // reprint: the label was printed before and is printed again on purpose (lost or damaged label).
 const PrintedBody = z.object({ copies: z.number().int().min(1).max(100).default(1), reprint: z.boolean().default(false) });
 
-const MSG_REQUIRED = { waiting_parts: 'Say which parts you are waiting for', unrepairable: 'Give the reason it cannot be repaired' } as const;
+const MSG_REQUIRED = { waiting_parts: 'Say which parts you are waiting for', unrepairable: 'Give the reason for the reject' } as const;
 
 @Controller('jobs')
 export class JobActionsController {
   constructor(
     private readonly db: DbService,
     private readonly audit: AuditService,
+    private readonly tracking: TrackingService,
   ) {}
 
   /**
@@ -64,16 +67,17 @@ export class JobActionsController {
   @Roles('company_admin', 'site_manager', 'head_technician')
   @Post()
   async receive(@CurrentUser() me: AuthUser, @Body() body: unknown, @Req() req: Request) {
-    const { customerId, siteId, ...item } = parse(ReceiveBody, body);
+    const { customerId, siteId, customerEmail, ...item } = parse(ReceiveBody, body);
     if (!canReceive(me, siteId)) throw forbidden('You cannot receive devices at this site');
     const ctx = await intakeContext(this.db, me.companyId!);
     const job = await this.db.tenantTx(me, async (tx) => {
-      await assertCanReceive(tx, ctx, { siteId, customerId });
+      await assertCanReceive(tx, ctx, { siteId, customerId, customerEmail });
       const order = await openOrder(tx, me, ctx, { customerId, siteId });
       const created = await receiveItem(tx, this.db, me, ctx, order, item);
       return { ...created, orderId: order.id, orderNumber: order.number };
     });
     await this.audit.log({ companyId: ctx.companyId, actorUserId: me.id, action: 'job.created', entityType: 'job', entityId: job.id, after: { number: job.number, order: job.orderNumber, customerId, siteId, ...item }, ip: req.ip });
+    this.tracking.notify(me.companyId, 'received', [job.id]);
     return job;
   }
 
@@ -129,7 +133,17 @@ export class JobActionsController {
       }
       if (b.to === 'unrepairable') data.unrepairableReason = note;
       if (b.to === 'qc_passed') Object.assign(data, { qcPassedAt: new Date() }, await this.charge(tx, job, weights!));
-      if (b.to === 'dispatched') data.dispatchedAt = new Date();
+      if (b.to === 'dispatched') {
+        // Sent back on its own (from the board): still a shipment, so the order's shipping history is complete.
+        // Carrier and tracking number can be added on the order page.
+        const now = new Date();
+        const j = await tx.job.findUniqueOrThrow({
+          where: { id: job.id },
+          select: { orderId: true, customer: { select: { addressLine1: true, addressLine2: true, city: true, province: true, postalCode: true, country: true } } },
+        });
+        const shipment = await tx.shipment.create({ data: { companyId: me.companyId!, orderId: j.orderId, address: addressText(j.customer), shippedAt: now, createdById: me.id }, select: { id: true } });
+        Object.assign(data, { dispatchedAt: now, shipmentId: shipment.id });
+      }
 
       let qrCode: string | null = null;
       if (b.to === 'qc_passed') qrCode = await this.ensureQr(tx, job.deviceId);
@@ -145,6 +159,7 @@ export class JobActionsController {
       companyId: me.companyId, actorUserId: me.id, action: 'job.status_changed', entityType: 'job', entityId: out.job.id,
       before: { status: out.job.status }, after: { status: b.to, note: b.note ?? b.reason ?? null }, ip: req.ip,
     });
+    this.tracking.notify(me.companyId, 'update', [out.job.id]);
     return { status: b.to, assigneeId: out.assignee, qrCode: out.qrCode };
   }
 
@@ -270,6 +285,7 @@ export class JobActionsController {
       return { job, to, qrCode };
     });
     if (out.to) {
+      this.tracking.notify(me.companyId, 'update', [out.job.id]);
       await this.audit.log({
         companyId: me.companyId, actorUserId: me.id, action: 'job.status_changed', entityType: 'job', entityId: out.job.id,
         before: { status: out.job.status }, after: { status: out.to, note: 'bench test' }, ip: req.ip,
@@ -336,6 +352,6 @@ export class JobActionsController {
 }
 
 const LABEL: Record<JobStatus, string> = {
-  todo: 'To Do', in_repair: 'In Repair', waiting_parts: 'Waiting for Parts', unrepairable: 'Cannot Repair', qc_passed: 'Completed / QC', dispatched: 'Returned to customer',
+  todo: 'In', in_repair: 'In repair', waiting_parts: 'Waiting for Parts', unrepairable: 'Reject', qc_passed: 'Completed / QC', dispatched: 'Returned to customer',
 };
 const label = (s: JobStatus) => LABEL[s];

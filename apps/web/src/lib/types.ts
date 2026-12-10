@@ -1,5 +1,5 @@
 import type { CreditWeights, WorkType } from "@bmerc/shared";
-import type { DeviceKind, JobPriority, JobStatus, Role } from "@bmerc/shared";
+import type { Carrier, DeviceKind, JobPriority, JobStatus, PartSlot, Role } from "@bmerc/shared";
 
 export interface Me {
   id: string;
@@ -143,11 +143,33 @@ export interface OrderDetail {
   createdBy: string | null;
   status: OrderStatus;
   customer: { id: string; name: string; contactName: string | null; email: string | null; phone: string | null; country: string | null } & ShippingAddress;
-  site: { id: string; name: string };
+  site: { id: string; name: string; address: string | null; province: string | null; country: string | null; company: { name: string; legalName: string | null } };
   items: OrderItem[];
   invoice: InvoiceBrief | null;
   voidedInvoices: InvoiceBrief[];
   can: { addItem: boolean; bill: boolean; editNote: boolean };
+  /** The customer's tracking page (no login) and where its emails go. */
+  tracking: { url: string; email: string | null };
+  /** Every time items went back to the customer, newest first. */
+  shipments: Shipment[];
+}
+
+/** One parcel (or pickup) taking items of an order back to the customer. */
+export interface Shipment {
+  id: string;
+  /** Null on returns made before shipments were recorded. */
+  carrier: Carrier | null;
+  trackingNo: string | null;
+  /** The delivery address on the day, one line per row. */
+  address: string | null;
+  boxes: number | null;
+  note: string | null;
+  shippedAt: string;
+  sentBy: string | null;
+  /** The carrier's own tracking page, when we know it. */
+  trackUrl: string | null;
+  jobIds: string[];
+  canEdit: boolean;
 }
 
 export interface JobRow {
@@ -339,7 +361,7 @@ export interface DeviceHistory extends Omit<DeviceMatch, "matchedBoard" | "jobs"
   }>;
 }
 
-export type PhotoKind = "damage" | "in_progress" | "repaired";
+export type PhotoKind = "received" | "damage" | "in_progress" | "repaired" | "packed";
 /** A repair photo (GET /jobs/:id/photos, device history). `url` is the API address of the picture. */
 export interface JobPhoto {
   id: string;
@@ -511,4 +533,54 @@ export interface CryptoWallet {
   note: string | null;
   isActive: boolean;
   sortOrder: number;
+}
+
+/** GET /track/:token, the customer's tracking page (no login). Only what the customer may see. */
+export interface TrackingPage {
+  company: string;
+  contactEmail: string | null;
+  site: { name: string; address: string | null; province: string | null; country: string | null };
+  customer: string;
+  number: string;
+  receivedAt: string;
+  items: Array<{
+    number: string;
+    kind: DeviceKind;
+    model: string;
+    serialNo: string;
+    status: JobStatus;
+    stage: string;
+    result: "repaired" | "rejected" | null;
+    reason: string | null;
+    dates: { received: string; repairing: string | null; finished: string | null; returned: string | null };
+    /** How it went back. Null until it is sent. */
+    shipment: { carrier: string | null; trackingNo: string | null; trackUrl: string | null } | null;
+  }>;
+}
+
+/** GET /boards/history: how often a board (by serial number) was repaired here and how many chips were replaced. */
+export interface BoardHistory {
+  serial: string;
+  repairs: number;
+  chipsReplaced: number;
+  lastAt: string | null;
+  /** True when repairs or chips replaced reach the company's limits (Company settings). */
+  warn: boolean;
+  limits: { repairs: number; chips: number };
+  devices: Array<{ id: string; kind: DeviceKind; model: string; serialNo: string; qrCode: string | null }>;
+  history: Array<{
+    jobId: string;
+    number: string;
+    status: JobStatus;
+    receivedAt: string;
+    device: { model: string; serialNo: string };
+    rejectReason: string | null;
+    canOpen: boolean;
+    chipsReplaced: number;
+    maps: Array<{ label: string; designId: string; designName: string; replaced: number[]; bad: number[] }>;
+  }>;
+  /** A part: the miners it has been in, newest first. `to` is null while it is still inside. */
+  fittedIn: Array<{ minerModel: string; minerSerial: string; slot: PartSlot; from: string; to: string | null }>;
+  /** A whole miner: what is inside it now. */
+  parts: Array<{ slot: PartSlot; kind: DeviceKind; model: string; serialNo: string; since: string }>;
 }

@@ -65,7 +65,7 @@ function Companies() {
           { header: "Users", cell: (c) => c.usage.users },
           { header: "Open jobs", emphasis: true, cell: (c) => c.jobs.open },
           { header: "Waiting parts", cell: (c) => c.jobs.waitingParts },
-          { header: "Cannot repair", cell: (c) => c.jobs.cannotRepair },
+          { header: "Reject", cell: (c) => c.jobs.cannotRepair },
           { header: "Status", cell: (c) => accessChip(c.status) },
           {
             header: "",

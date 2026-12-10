@@ -8,8 +8,35 @@ import { Alert, Button, ButtonLink, Card, Field, Input, PageHeader } from "@/com
 import { useSession } from "@/lib/session";
 
 const CODE = /BMERC-[A-Z0-9]{4,16}/i;
+/** A factory label: the serial printed as a barcode (or a QR that is not ours). One line, up to 120 characters. */
+const SERIAL = /^[!-~][ -~]{1,118}[!-~]$/;
 
-/** Scan the QR label (camera) or type the code, then open the device history. */
+/**
+ * Factory labels on miners and hashboards are mostly 1D barcodes (Code 128), some Data Matrix. jsQR reads only QR,
+ * so ZXing (loaded on first use) reads the rest. Returns a decoder for a canvas frame, or null when nothing is found.
+ */
+async function barcodeReader() {
+  const Z = await import("@zxing/library");
+  const hints = new Map();
+  hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [
+    Z.BarcodeFormat.CODE_128, Z.BarcodeFormat.CODE_39, Z.BarcodeFormat.CODE_93, Z.BarcodeFormat.ITF,
+    Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.DATA_MATRIX, Z.BarcodeFormat.QR_CODE,
+  ]);
+  const reader = new Z.MultiFormatReader();
+  reader.setHints(hints);
+  return (canvas: HTMLCanvasElement) => {
+    try {
+      return reader.decodeWithState(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(canvas)))).getText();
+    } catch {
+      return null; // no barcode in this frame
+    }
+  };
+}
+
+/**
+ * Scan the BMERC QR label (camera) or type the code, then open the device history. A factory barcode or a typed
+ * serial number opens the board repair history for that serial instead (owner's request 2026-12-10).
+ */
 export function ScanPage() {
   const router = useRouter();
   const { can } = useSession();
@@ -30,9 +57,20 @@ export function ScanPage() {
   const lookUp = useCallback(
     async (raw: string, replace = false): Promise<boolean> => {
       const code = raw.match(CODE)?.[0]?.toUpperCase();
-      if (!code) {
-        setError("That is not a BMERC label. The code looks like BMERC-7K3QX9MD.");
+      const serial = raw.trim();
+      if (!code && !SERIAL.test(serial)) {
+        setError("Scan a BMERC label (BMERC-7K3QX9MD) or a serial number barcode, or type the serial.");
         return false;
+      }
+      if (!code) {
+        if (looking.current) return false;
+        looking.current = true;
+        setBusy(true);
+        setError(null);
+        const to = `/devices/serial/${encodeURIComponent(serial)}`;
+        if (replace) router.replace(to);
+        else router.push(to);
+        return true;
       }
       if (looking.current) return false;
       looking.current = true;
@@ -61,6 +99,9 @@ export function ScanPage() {
     let missed = "";
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    let barcode: ((c: HTMLCanvasElement) => string | null) | null = null;
+    let n = 0;
+    void barcodeReader().then((r) => (barcode = r), () => undefined);
 
     const tick = () => {
       const v = video.current;
@@ -72,13 +113,15 @@ export function ScanPage() {
         canvas.height = Math.round(v.videoHeight * scale);
         ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
         const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const hit = jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" });
-        if (hit?.data && CODE.test(hit.data) && hit.data !== missed) {
+        // Our QR first (fast); every third frame also try factory barcodes, which take longer to decode.
+        const qr = jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" })?.data ?? null;
+        const text = qr && CODE.test(qr) ? qr : (n++ % 3 === 0 && barcode?.(canvas)) || qr;
+        if (text && (CODE.test(text) || SERIAL.test(text.trim())) && text !== missed) {
           // Pause while looking it up; on a miss (unknown or another company's label) keep scanning, and ignore
           // that same label for a moment so the error stays readable.
-          void lookUp(hit.data).then((leaving) => {
+          void lookUp(text).then((leaving) => {
             if (leaving || stopped) return;
-            missed = hit.data;
+            missed = text;
             setTimeout(() => (missed = ""), 3000);
             frame = requestAnimationFrame(tick);
           });
@@ -136,8 +179,8 @@ export function ScanPage() {
   return (
     <>
       <PageHeader
-        title="Scan QR"
-        subtitle="Scan the QR label on the device to see its repair history"
+        title="Scan"
+        subtitle="Scan the BMERC QR label for the device's history, or the factory serial barcode for the board's repair history"
         actions={
           can("technician", "head_technician") && (
             <ButtonLink href="/board" variant="secondary">
@@ -160,7 +203,7 @@ export function ScanPage() {
                 {fromUrl ? "Looking up the device…" : camera === "starting" ? "Starting camera…" : "Camera not available. Allow camera access, or type the code."}
               </span>
             )}
-            {camera === "on" && <span className="pointer-events-none absolute inset-x-0 bottom-3 text-sm text-white drop-shadow">{busy ? "Found it. Opening…" : "Camera on: point at the QR label"}</span>}
+            {camera === "on" && <span className="pointer-events-none absolute inset-x-0 bottom-3 text-sm text-white drop-shadow">{busy ? "Found it. Opening…" : "Camera on: point at the QR label or the serial barcode"}</span>}
           </div>
           {!fromUrl && (
             <Button
@@ -176,16 +219,16 @@ export function ScanPage() {
           )}
         </Card>
         <Card>
-          <div className="mb-2 text-xs text-muted">Camera not working? Type the code instead.</div>
+          <div className="mb-2 text-xs text-muted">Camera not working? Type the code or the serial instead.</div>
           <form
             onSubmit={(e) => {
               e.preventDefault();
               void lookUp(typed);
             }}
           >
-            <Field label="Or type the QR code">{(id) => <Input id={id} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="e.g. BMERC-7K3QX9MD" autoCapitalize="characters" />}</Field>
+            <Field label="QR code or serial number">{(id) => <Input id={id} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="e.g. BMERC-7K3QX9MD or HB19J0000123" autoCapitalize="characters" />}</Field>
             <Button type="submit" variant="secondary" className="w-full" busy={busy}>
-              Look up device
+              Look up
             </Button>
           </form>
           <p className="mt-4 text-[13px] text-muted">

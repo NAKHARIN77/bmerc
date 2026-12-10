@@ -18,8 +18,8 @@ import { deletePhoto, getPhoto, photosReady, putPhoto } from './photo-storage.js
 // earlier repairs on a device (device history / QR scan), so the next technician sees what was done before.
 
 export const PHOTO_ROLES = ['company_admin', 'site_manager', 'head_technician', 'technician'] as const;
-export const PHOTO_KINDS = ['damage', 'in_progress', 'repaired'] as const;
-export const KIND_LABEL: Record<(typeof PHOTO_KINDS)[number], string> = { damage: 'Damage', in_progress: 'In progress', repaired: 'Repaired' };
+export const PHOTO_KINDS = ['received', 'damage', 'in_progress', 'repaired', 'packed'] as const;
+export const KIND_LABEL: Record<(typeof PHOTO_KINDS)[number], string> = { received: 'As received', damage: 'Damage', in_progress: 'In progress', repaired: 'Repaired', packed: 'Packed' };
 export const MAX_PHOTOS_PER_JOB = 20;
 /** Largest photo accepted after decoding. The page shrinks photos to about 300 kB before sending them. */
 export const MAX_PHOTO_BYTES = 4 * 1024 * 1024;

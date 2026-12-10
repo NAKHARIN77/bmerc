@@ -96,7 +96,7 @@ export function SubscriptionPage() {
         <b className="text-base">Included in all plans</b>
         <ul className="mt-2 list-disc pl-[18px] leading-[1.9] text-muted">
           <li>Scanner and repair history per device, so technicians can see past repairs for returning customers</li>
-          <li>Job status board: Completed, Cannot repair, In repair, and who took the job</li>
+          <li>Job status board: Completed, Reject, In repair, and who took the job</li>
           <li>Stock per site, deducted when parts are used in a job</li>
         </ul>
       </Card>

@@ -3,6 +3,7 @@
 import { MinerSpec } from "@/components/miner-spec";
 import { WorkTypeField } from "@/components/work-type";
 import { ChipMapsCard } from "@/components/chip-map";
+import { AssemblyCard } from "@/components/assembly";
 import { JobPhotosCard } from "@/components/job-photos";
 import { AddressBlock, CopyAddressButton } from "@/components/shipping-address";
 import { Icon } from "@/components/icons";
@@ -21,8 +22,8 @@ import { INVOICE_STATUS_LABEL, money } from "@/components/order-bits";
 import { Alert, Button, ButtonLink, Card, ErrorState, Loading, PageHeader, Select, Table, Textarea } from "@/components/ui";
 
 // Progress: ● for steps reached, ○ (muted) for the rest. The steps are the real stages a job goes through;
-// a job that cannot be repaired shows "Cannot repair" where the others show "Passed QC".
-const steps = (cannotRepair: boolean) => ["Received", "Repair started", cannotRepair ? "Cannot repair" : "Passed QC", "Returned to customer"];
+// a job that cannot be repaired shows "Rejected" where the others show "Passed QC".
+const steps = (cannotRepair: boolean) => ["Received", "Repair started", cannotRepair ? "Rejected" : "Passed QC", "Returned to customer"];
 const REACHED: Record<JobStatus, number> = { todo: 1, in_repair: 2, waiting_parts: 2, unrepairable: 3, qc_passed: 3, dispatched: 4 };
 const ON_BENCH: JobStatus[] = ["in_repair", "waiting_parts"];
 const RESULT: Record<ComponentResult, string> = { repaired: "Repaired", replaced: "Replaced", unchanged: "Not changed" };
@@ -81,7 +82,7 @@ export function JobPage() {
       </p>
       {received && j.status === "todo" && (
         <div className="mb-4 rounded-lg bg-[#d1fae5] px-4 py-3 font-semibold text-success">
-          Job {j.number} received. It is now in To Do on the job board.
+          Job {j.number} received. It is now in the In column on the job board.
         </div>
       )}
       <WorkCard job={j} onSaved={job.reload} />
@@ -175,6 +176,7 @@ export function JobPage() {
         </div>
       </div>
 
+      {j.device.kind === "miner" && <AssemblyCard jobId={j.id} startOpen={bench && ON_BENCH.includes(j.status)} />}
       <JobPhotosCard jobId={j.id} fold startOpen={bench && ON_BENCH.includes(j.status)} />
       <ChipMapsCard job={j} onSaved={job.reload} fold startOpen={bench && ON_BENCH.includes(j.status)} />
     </>
@@ -308,7 +310,7 @@ function WorkCard({ job: j, onSaved }: { job: JobDetail; onSaved: () => void }) 
 
       {j.status === "todo" && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <span className="text-sm text-muted">Moves the job to In Repair on the board.</span>
+          <span className="text-sm text-muted">Moves the job to In repair on the board.</span>
           <Button busy={busy} onClick={() => void move("in_repair")} className="lg:w-[240px]">
             Start repair
           </Button>
@@ -353,7 +355,7 @@ function WorkCard({ job: j, onSaved }: { job: JobDetail; onSaved: () => void }) 
                   </Button>
                 )}
                 <Button variant="danger" onClick={() => setAsk("unrepairable")}>
-                  Cannot repair
+                  Reject
                 </Button>
               </>
             ) : (
@@ -373,7 +375,7 @@ function WorkCard({ job: j, onSaved }: { job: JobDetail; onSaved: () => void }) 
       {ask && (
         <div className="mt-4 max-w-[640px] rounded-lg bg-field p-4">
           <label htmlFor="ask-reason" className="mb-1.5 block text-sm font-semibold text-ink">
-            {ask === "waiting_parts" ? "Which parts are you waiting for?" : "Why can it not be repaired? (required)"}
+            {ask === "waiting_parts" ? "Which parts are you waiting for?" : "Reason for the reject, e.g. cannot be repaired (required)"}
           </label>
           <Textarea id="ask-reason" value={reason} onChange={(e) => setReason(e.target.value)} autoFocus className="bg-white" />
           <div className="mt-2 flex gap-2.5">
@@ -411,7 +413,7 @@ function WorkCard({ job: j, onSaved }: { job: JobDetail; onSaved: () => void }) 
             )}
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-sm text-muted">{j.status === "qc_passed" ? "QC passed. Send the device back to the customer." : "Cannot be repaired. Send the device back to the customer."}</span>
+            <span className="text-sm text-muted">{j.status === "qc_passed" ? "QC passed. Send the device back to the customer." : "Rejected. Send the device back to the customer."}</span>
             <Button busy={busy} onClick={() => void move("dispatched")} className="lg:w-[240px]">
               Return to customer
             </Button>

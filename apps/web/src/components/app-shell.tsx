@@ -36,6 +36,9 @@ const NAV: Array<{ group: string; items: NavItem[] }> = [
     group: "Daily work",
     items: [
       { label: "Dashboard", href: "/dashboard", icon: "grid", roles: ADMIN },
+      // Office menu follows the work (owner's request 2026-12-08): Customers → Orders → Jobs → Devices.
+      // Customers first: a repair starts when a customer brings a device in ("New order").
+      { label: "Customers", href: "/customers", icon: "users", roles: ADMIN },
       // Stock keepers have no Jobs item: a job they open from a part request stays under Dashboard.
       { label: "Dashboard", href: "/dashboard", icon: "grid", roles: ["stock_keeper"], also: ["/jobs", "/board"] },
       // Technicians open Jobs on the board (their daily page); the office opens it on the list. Same name for both.
@@ -44,10 +47,8 @@ const NAV: Array<{ group: string; items: NavItem[] }> = [
       { label: "Orders", href: "/orders", icon: "clipboard", roles: [...ADMIN, "head_technician"], also: ["/repair-invoices"] },
       // Every item being repaired. One menu item, three views (list, board, by technician): see JobViews.
       { label: "Jobs", href: "/jobs", icon: "wrench", roles: ADMIN, also: ["/board", "/job-cards"] },
-      { label: "Scan QR", href: "/scan", icon: "qr", roles: BENCH },
+      { label: "Scan", href: "/scan", icon: "qr", roles: BENCH },
       { label: "My team", href: "/team", icon: "users", roles: BENCH },
-      // Customers first: a repair starts when a customer brings a device in ("Receive device").
-      { label: "Customers", href: "/customers", icon: "users", roles: ADMIN },
       // Every job a miner or board has had, found by its serial number (the same history a QR scan opens).
       { label: "Devices", href: "/devices", icon: "history", roles: [...ADMIN, ...BENCH] },
     ],
@@ -487,7 +488,7 @@ function BackLink({ pathname, home }: { pathname: string; home: string }) {
     <button
       type="button"
       onClick={() => (visitedInApp > 1 && window.history.length > 1 ? router.back() : router.push(parentOf(pathname, home)))}
-      className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-info hover:underline"
+      className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-info hover:underline print:hidden"
     >
       <Icon name="arrowLeft" size={16} aria-hidden />
       Back

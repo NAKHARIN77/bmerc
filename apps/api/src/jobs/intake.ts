@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { DbService } from '../db/db.service.js';
+import { PartsBody, setParts } from './assembly.js';
 import { conflict, forbidden, notFound } from '../common/http.js';
 import { limitsFor, monthStart } from '../common/limits.js';
 import { TEAM_ROLES, type AuthUser } from '../auth/auth-user.js';
@@ -22,6 +23,8 @@ export const ItemBody = z.object({
   reportedFault: text(2000).min(3),
   priority: z.enum(JobPriority).default('normal'),
   assigneeId: z.uuid().nullable().optional(),
+  // A whole miner: serials of the parts inside, if the shop types them now (optional; the technician can later).
+  parts: PartsBody.optional(),
 });
 export type Item = z.infer<typeof ItemBody>;
 
@@ -53,15 +56,25 @@ export async function nextNumber(tx: TenantTx, companyId: string, key: string) {
   return value;
 }
 
-/** The site is open, the customer exists and this month's credits are not used up. */
-export async function assertCanReceive(tx: TenantTx, ctx: IntakeContext, at: { siteId: string; customerId: string }) {
+/** For a customer saved before email was required: given with the new order, it is saved on the customer. */
+export const CustomerEmail = z.string().trim().max(200).pipe(z.email()).optional();
+
+/**
+ * The site is open, the customer exists and has an email (for the tracking link), and this month's credits are
+ * not used up. A customer without an email gets the one sent with the order.
+ */
+export async function assertCanReceive(tx: TenantTx, ctx: IntakeContext, at: { siteId: string; customerId: string; customerEmail?: string }, requireEmail = true) {
   const [site, customer] = await Promise.all([
     tx.site.findUnique({ where: { id: at.siteId }, select: { status: true } }),
-    tx.customer.findUnique({ where: { id: at.customerId }, select: { id: true } }),
+    tx.customer.findUnique({ where: { id: at.customerId }, select: { id: true, email: true } }),
   ]);
   if (!site) throw notFound('Site');
   if (site.status === 'inactive') throw conflict('SITE_INACTIVE', 'This site is inactive. Pick another site');
   if (!customer) throw notFound('Customer');
+  if (!customer.email && requireEmail) {
+    if (!at.customerEmail) throw conflict('CUSTOMER_EMAIL_REQUIRED', "Add the customer's email. The tracking link is sent there");
+    await tx.customer.update({ where: { id: customer.id }, data: { email: at.customerEmail! } });
+  }
   // Credits are taken when a job passes QC; when this month's credits are used up, no new devices come in.
   if (ctx.maxJobsPerMonth !== null) {
     const used = (await tx.job.aggregate({ where: { chargedAt: { gte: monthStart() } }, _sum: { creditsCharged: true } }))._sum.creditsCharged ?? 0;
@@ -107,10 +120,13 @@ export async function receiveItem(
   const minerModelId = listed?.id ?? null;
   const assigneeName = b.assigneeId ? await assertAssignee(tx, db, me, b.assigneeId, order.siteId) : null;
 
+  if (b.parts && b.kind !== 'miner') throw conflict('PARTS_ONLY_MINER', 'Only a whole miner has parts inside', { item: index });
   // One device per serial and kind. A device sent in again keeps its history and QR code.
-  let device = await tx.device.findUnique({
-    where: { companyId_kind_serialNo: { companyId, kind: b.kind, serialNo: b.serialNo } },
+  // Upper or lower case is the same serial: "hb-001" finds the board first received as "HB-001".
+  let device = await tx.device.findFirst({
+    where: { kind: b.kind, serialNo: { equals: b.serialNo, mode: 'insensitive' } },
     select: { id: true },
+    orderBy: { createdAt: 'asc' },
   });
   if (device) {
     const open = await tx.job.findFirst({ where: { deviceId: device.id, status: { not: 'dispatched' } }, select: { number: true } });
@@ -132,6 +148,11 @@ export async function receiveItem(
     select: { id: true, number: true },
   });
   await tx.jobEvent.create({ data: { companyId, jobId: created.id, fromStatus: null, toStatus: 'todo', actorId: me.id, note: assigneeName ? `Device received, assigned to ${assigneeName}` : 'Device received' } });
+  await copyChipMaps(tx, companyId, me.id, created.id, device.id, b.kind === 'hashboard' ? b.serialNo : null);
+  if (b.parts) {
+    const lines = await setParts(tx, companyId, me.id, { id: device.id, model, customerId: order.customerId }, b.parts, { jobId: created.id, emptyClears: false });
+    if (lines.length) await tx.jobEvent.create({ data: { companyId, jobId: created.id, fromStatus: 'todo', toStatus: 'todo', actorId: me.id, note: `Parts inside: ${lines.join('; ')}` } });
+  }
   return created;
 }
 
@@ -145,4 +166,42 @@ export async function assertAssignee(tx: TenantTx, db: DbService, me: AuthUser, 
   if (!u || !team || team.siteId !== siteId) throw conflict('BAD_ASSIGNEE', 'Pick a technician from a team at this site');
   if (me.role === 'head_technician' && team.id !== me.teamId) throw forbidden('You can only assign technicians in your own team');
   return u.fullName;
+}
+
+/**
+ * A device sent in again starts with the chip maps of its last repair here (owner's request 2026-12-10): same
+ * board design, label and board serial, chips blank. Chips replaced before still show outlined on the map
+ * (board history), so the technician sees at once where the board was reworked. A hashboard sent in alone
+ * also finds the map it had while it was inside a miner, by its board serial.
+ */
+async function copyChipMaps(tx: TenantTx, companyId: string, actorId: string, jobId: string, deviceId: string, boardSerial: string | null) {
+  const before = await tx.job.findFirst({
+    where: { deviceId, id: { not: jobId }, chipMaps: { some: {} } },
+    orderBy: { receivedAt: 'desc' },
+    select: { number: true, chipMaps: { orderBy: { createdAt: 'asc' } } },
+  });
+  let maps = before?.chipMaps ?? [];
+  let from = before?.number ?? null;
+  if (!maps.length && boardSerial) {
+    const last = await tx.jobChipMap.findFirst({
+      where: { boardSerialNo: { equals: boardSerial, mode: 'insensitive' }, jobId: { not: jobId } },
+      orderBy: { createdAt: 'desc' },
+      include: { job: { select: { number: true } } },
+    });
+    if (last) {
+      maps = [last];
+      from = last.job.number;
+    }
+  }
+  for (const m of maps.slice(0, 10)) {
+    await tx.jobChipMap.create({
+      data: {
+        companyId, jobId, label: m.label, boardSerialNo: m.boardSerialNo, taasDesignId: m.taasDesignId, designVersion: m.designVersion,
+        designName: m.designName, layout: m.layout ?? {}, chipStatus: {}, note: `Copied from ${from}`, createdById: actorId,
+      },
+    });
+  }
+  if (maps.length) {
+    await tx.jobEvent.create({ data: { companyId, jobId, fromStatus: 'todo', toStatus: 'todo', actorId, note: `Chip maps copied from ${from}: ${maps.length}` } });
+  }
 }

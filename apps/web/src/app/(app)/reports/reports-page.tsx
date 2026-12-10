@@ -152,10 +152,10 @@ function OverviewView({ d, group }: { d: Overview; group: Period }) {
       <Card className="mb-4 flex flex-wrap items-center gap-x-8 gap-y-2 !py-3.5 text-sm">
         <b className="text-ink">Open right now</b>
         <span>
-          To Do: <b>{o.todo}</b>
+          In: <b>{o.todo}</b>
         </span>
         <span>
-          In Repair: <b>{o.inRepair}</b>
+          In repair: <b>{o.inRepair}</b>
         </span>
         <span>
           Waiting for Parts: <b>{o.waitingParts}</b>

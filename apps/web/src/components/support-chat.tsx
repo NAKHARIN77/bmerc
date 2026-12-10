@@ -5,6 +5,7 @@ import { api, errorMessage } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { fmtDateTime } from "@/lib/format";
 import { Icon } from "@/components/icons";
+import { useDraggableDock } from "@/components/draggable-dock";
 
 // In-app support for company staff (owner's request 2026-12-04): one conversation with the BMERC team, answered
 // in the platform owner's Support inbox. Nothing goes by email. Each person sees only their own messages.
@@ -106,6 +107,7 @@ export function SupportChat() {
   const unread = useApi<{ count: number }>("/support/unread");
   const thread = useApi<Thread>(open ? "/support/thread" : null);
   const count = unread.data?.count ?? 0;
+  const dock = useDraggableDock("bottom-4 right-4 sm:bottom-6 sm:right-6");
 
   // Opening the panel (or an answer arriving while it is open) marks the answers read.
   const toRead = open ? (thread.data?.unread ?? 0) : 0;
@@ -120,7 +122,7 @@ export function SupportChat() {
   }, [open]);
 
   return (
-    <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-3 print:hidden sm:bottom-6 sm:right-6">
+    <div className={`${dock.containerClass} z-40 gap-3 print:hidden`} style={dock.containerStyle}>
       {open && (
         <div role="dialog" aria-label="Support team" className="flex h-[min(560px,calc(100dvh-7rem))] w-[calc(100vw-2rem)] max-w-[380px] flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-[0_16px_48px_rgba(2,36,72,.22)]">
           <div className="flex items-start gap-3 border-b border-line p-4">
@@ -158,10 +160,12 @@ export function SupportChat() {
       )}
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        {...dock.buttonProps}
+        onClick={() => !dock.isDragClick() && setOpen((v) => !v)}
+        title="Tap to open. Press and hold to move."
         aria-expanded={open}
         aria-label={open ? "Close support" : count ? `Support, ${count} new answers` : "Support"}
-        className="relative flex h-14 items-center gap-2 rounded-full bg-primary pl-4 pr-5 text-white shadow-[0_8px_24px_rgba(2,36,72,.35)] ring-4 ring-white outline-none transition-colors hover:bg-navy"
+        className={`relative flex h-14 items-center gap-2 rounded-full bg-primary pl-4 pr-5 text-white shadow-[0_8px_24px_rgba(2,36,72,.35)] ring-4 ring-white outline-none transition-[background-color,transform] hover:bg-navy ${dock.dragging ? "scale-110 cursor-grabbing" : ""}`}
       >
         <Icon name={open ? "chevronDown" : "headset"} size={22} />
         <span className="text-sm font-semibold">{open ? "Close" : "Support"}</span>
@@ -179,6 +183,7 @@ export function SupportChat() {
  */
 export function LandingSupport() {
   const [open, setOpen] = useState(false);
+  const dock = useDraggableDock("bottom-4 right-4 sm:bottom-6 sm:right-6");
   useEffect(() => {
     if (!open) return;
     const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
@@ -186,7 +191,7 @@ export function LandingSupport() {
     return () => window.removeEventListener("keydown", esc);
   }, [open]);
   return (
-    <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-3 sm:bottom-6 sm:right-6">
+    <div className={`${dock.containerClass} z-40 gap-3`} style={dock.containerStyle}>
       {open && (
         <div role="dialog" aria-label="Support team" className="w-[calc(100vw-2rem)] max-w-[380px] overflow-hidden rounded-2xl border border-line bg-white shadow-[0_16px_48px_rgba(2,36,72,.22)]">
           <div className="flex items-start gap-3 border-b border-line p-4">
@@ -217,10 +222,12 @@ export function LandingSupport() {
       )}
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        {...dock.buttonProps}
+        onClick={() => !dock.isDragClick() && setOpen((v) => !v)}
+        title="Tap to open. Press and hold to move."
         aria-expanded={open}
         aria-label={open ? "Close support" : "Support"}
-        className="flex h-14 items-center gap-2 rounded-full bg-primary pl-4 pr-5 text-white shadow-[0_8px_24px_rgba(2,36,72,.35)] ring-4 ring-white outline-none transition-colors hover:bg-navy"
+        className={`flex h-14 items-center gap-2 rounded-full bg-primary pl-4 pr-5 text-white shadow-[0_8px_24px_rgba(2,36,72,.35)] ring-4 ring-white outline-none transition-[background-color,transform] hover:bg-navy ${dock.dragging ? "scale-110 cursor-grabbing" : ""}`}
       >
         <Icon name={open ? "chevronDown" : "headset"} size={22} />
         <span className="text-sm font-semibold">{open ? "Close" : "Support"}</span>

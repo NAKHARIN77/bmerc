@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import 'dotenv/config';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
@@ -5,6 +6,7 @@ import request from 'supertest';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/main.js';
+import { MailService } from '../src/mail/mail.service.js';
 import { Prisma, PrismaClient } from '../src/generated/prisma/client.js';
 
 // Relies on the demo seed. Jobs, devices and stock changes made here are undone in afterAll.
@@ -82,8 +84,11 @@ describe('Repair workflow, stock and device history (e2e)', () => {
       await tx.stockMovement.deleteMany({ where: { OR: [{ jobId: { in: jobs } }, { reason: { contains: String(tag) } }, { reason: { startsWith: 'Transfer' }, createdAt: { gte: started }, partId: part }] } });
       await tx.siteStock.upsert({ where: { siteId_partId: { siteId: chonburi, partId: part } }, update: { qty: chonburiBefore }, create: { companyId: counter!.companyId, siteId: chonburi, partId: part, qty: chonburiBefore } });
       await tx.job.deleteMany({ where: { id: { in: jobs } } });
+      await tx.shipment.deleteMany({ where: { orderId: { in: orders } } });
       await tx.repairOrder.deleteMany({ where: { id: { in: orders } } });
       await tx.device.deleteMany({ where: { id: { in: devices } } });
+      // Parts recorded inside a miner are devices without a job of their own (their rows in device_parts cascade).
+      await tx.device.deleteMany({ where: { serialNo: { startsWith: `ASM-${tag}-` } } });
       await tx.siteStock.update({ where: { siteId_partId: { siteId: bangkok, partId: part } }, data: { qty: stockBefore } });
       await tx.$executeRaw`ALTER TABLE stock_movements ENABLE TRIGGER stock_movements_append_only`;
       // Give back the job numbers this file used, so the demo keeps numbering in order.
@@ -410,6 +415,205 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     // Device history shows what each item cost on the shared invoice.
     const found = (await get(ADMIN, `/devices/search?serial=ORD-${tag}-1`).expect(200)).body;
     expect(found[0].jobs[0].invoice).toMatchObject({ totalCents: 100_000, status: 'partial' });
+  });
+
+  it('the customer follows the order with an emailed link, no login; a customer needs an email to receive', async () => {
+    const mail = app.get(MailService);
+    const item = (serialNo: string) => ({ kind: 'hashboard', model: 'S19 Pro hashboard', serialNo, reportedFault: 'Dead chain' });
+    // A customer saved before email was required: the order asks for it and saves it on the customer.
+    const noMail = await owner.customer.create({ data: { companyId: counter!.companyId, name: `No mail ${tag}` } });
+    try {
+      expect((await post(ADMIN, '/customers', { name: `New ${tag}` }).expect(400)).body.code).toBe('VALIDATION_FAILED');
+      const body = { customerId: noMail.id, siteId: bangkok, items: [item(`TRK-${tag}-1`), item(`TRK-${tag}-2`)] };
+      expect((await post(ADMIN, '/orders', body).expect(409)).body.code).toBe('CUSTOMER_EMAIL_REQUIRED');
+      const before = mail.sent.length;
+      const order = (await post(ADMIN, '/orders', { ...body, customerEmail: `track-${tag}@x.demo` }).expect(201)).body as { id: string; items: Array<{ id: string }> };
+      jobs.push(...order.items.map((j) => j.id));
+      expect((await owner.customer.findUniqueOrThrow({ where: { id: noMail.id } })).email).toBe(`track-${tag}@x.demo`);
+
+      const detail = (await get(ADMIN, `/orders/${order.id}`).expect(200)).body;
+      expect(detail.tracking.email).toBe(`track-${tag}@x.demo`);
+      const token = String(detail.tracking.url).split('/track/')[1];
+      const until = async (n: number) => {
+        for (let i = 0; i < 50 && mail.sent.length < before + n; i++) await new Promise((r) => setTimeout(r, 20));
+        return mail.sent.slice(before);
+      };
+      // One email for the whole lot when it comes in, with the link.
+      let sent = await until(1);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({ to: `track-${tag}@x.demo` });
+      expect(sent[0].text).toContain(`/track/${token}`);
+
+      // Starting the repair sends nothing; waiting for parts, finishing and going back do. Same link every time.
+      const [a, b] = order.items.map((j) => j.id);
+      for (const id of [a, b]) await post(TECH, `/jobs/${id}/transition`, { to: 'in_repair' }).expect(201);
+      await post(TECH, `/jobs/${a}/transition`, { to: 'waiting_parts', note: 'Fan' }).expect(201);
+      await post(TECH, `/jobs/${b}/transition`, { to: 'unrepairable', reason: 'Burnt' }).expect(201);
+      sent = await until(3);
+      expect(sent).toHaveLength(3);
+      expect(sent[1].text).toContain('Waiting for parts');
+      expect(sent[2].text).toContain('Cannot be repaired. Reason: Burnt');
+      expect(sent.every((m) => m.text.includes(`/track/${token}`))).toBe(true);
+
+      // The page needs no login and shows nothing internal (no technician, notes or money).
+      const page = (await http().get(`/api/v1/track/${token}`).expect(200)).body;
+      expect(page.items.map((i: { stage: string }) => i.stage)).toEqual(['Waiting for parts', 'Cannot be repaired']);
+      expect(page.items[1]).toMatchObject({ result: 'rejected', reason: 'Burnt' });
+      expect(JSON.stringify(page)).not.toMatch(/assignee|Somsak|workNote|Cents|credits/i);
+      await http().get(`/api/v1/track/${'x'.repeat(32)}`).expect(404);
+      await http().get('/api/v1/track/short').expect(400);
+
+      // "Email the link again" from the order page.
+      await post(TECH, `/orders/${order.id}/tracking/send`).expect(403);
+      expect((await post(ADMIN, `/orders/${order.id}/tracking/send`).expect(200)).body.sentTo).toBe(`track-${tag}@x.demo`);
+    } finally {
+      const mine = await owner.job.findMany({ where: { customerId: noMail.id }, select: { id: true, orderId: true, deviceId: true } });
+      await owner.jobEvent.deleteMany({ where: { jobId: { in: mine.map((j) => j.id) } } });
+      await owner.job.deleteMany({ where: { id: { in: mine.map((j) => j.id) } } });
+      await owner.shipment.deleteMany({ where: { orderId: { in: mine.map((j) => j.orderId) } } });
+      await owner.repairOrder.deleteMany({ where: { id: { in: mine.map((j) => j.orderId) } } });
+      await owner.device.deleteMany({ where: { id: { in: mine.map((j) => j.deviceId) } } });
+      await owner.customer.delete({ where: { id: noMail.id } });
+    }
+  });
+
+  it('each return is a shipment: carrier, tracking number with the carrier link, address and boxes; the number can come later', async () => {
+    const mail = app.get(MailService);
+    const item = (serialNo: string) => ({ kind: 'psu', model: 'APW12', serialNo, reportedFault: 'No output' });
+    const order = (await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [item(`SHP-${tag}-1`), item(`SHP-${tag}-2`)] }).expect(201)).body as { id: string; items: Array<{ id: string }> };
+    jobs.push(...order.items.map((j) => j.id));
+    const [a, b] = order.items.map((j) => j.id);
+    for (const id of [a, b]) {
+      await post(TECH, `/jobs/${id}/transition`, { to: 'in_repair' }).expect(201);
+      await post(TECH, `/jobs/${id}/transition`, { to: 'qc_passed' }).expect(201);
+    }
+    expect((await post(ADMIN, `/orders/${order.id}/return`, { jobIds: [a], shipment: { carrier: 'dhl', trackingNo: '<script>' } }).expect(400)).body.code).toBe('VALIDATION_FAILED');
+    expect((await post(ADMIN, `/orders/${order.id}/return`, { jobIds: [a], shipment: { carrier: 'pigeon' } }).expect(400)).body.code).toBe('VALIDATION_FAILED');
+
+    // First parcel with its number; the second goes by FedEx and the number comes later.
+    await post(ADMIN, `/orders/${order.id}/return`, { jobIds: [a], shipment: { carrier: 'dhl', trackingNo: '12 3456 7890', boxes: 1 } }).expect(201);
+    await post(ADMIN, `/orders/${order.id}/return`, { jobIds: [b], shipment: { carrier: 'fedex', boxes: 2, note: 'Insured' } }).expect(201);
+    let detail = (await get(ADMIN, `/orders/${order.id}`).expect(200)).body;
+    expect(detail.shipments).toHaveLength(2);
+    const [fedex, dhl] = detail.shipments; // newest first
+    expect(dhl).toMatchObject({ carrier: 'dhl', trackingNo: '1234567890', boxes: 1, jobIds: [a], trackUrl: expect.stringContaining('dhl.com') });
+    expect(dhl.trackUrl).toContain('tracking-id=1234567890');
+    expect(dhl.sentBy).toBeTruthy();
+    expect(fedex).toMatchObject({ carrier: 'fedex', trackingNo: null, trackUrl: null, boxes: 2, note: 'Insured', jobIds: [b] });
+
+    // Adding the number later emails the customer the carrier link. Other people cannot touch it.
+    await patch(TECH, `/orders/${order.id}/shipments/${fedex.id}`, { trackingNo: '7777' }).expect(403);
+    await patch(OTHER, `/orders/${order.id}/shipments/${fedex.id}`, { trackingNo: '7777' }).expect(404);
+    await patch(ADMIN, `/orders/${order.id}/shipments/${randomUUID()}`, { trackingNo: '7777' }).expect(404);
+    const before = mail.sent.length;
+    expect((await patch(ADMIN, `/orders/${order.id}/shipments/${fedex.id}`, { trackingNo: '7777 8888' }).expect(200)).body).toMatchObject({ trackingNo: '77778888', trackUrl: expect.stringContaining('fedex.com') });
+    for (let i = 0; i < 50 && mail.sent.length === before; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(mail.sent.at(-1)!.text).toContain('fedex.com/fedextrack/?trknbr=77778888');
+
+    // The customer's page shows how each item went back.
+    detail = (await get(ADMIN, `/orders/${order.id}`).expect(200)).body;
+    const token = String(detail.tracking.url).split('/track/')[1];
+    const page = (await http().get(`/api/v1/track/${token}`).expect(200)).body;
+    expect(page.items.map((i: { shipment: { carrier: string; trackingNo: string } }) => [i.shipment.carrier, i.shipment.trackingNo])).toEqual([['DHL', '1234567890'], ['FedEx', '77778888']]);
+
+    // Sent back from the board on its own: still a shipment, to fill in on the order page.
+    const solo = (await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [item(`SHP-${tag}-3`)] }).expect(201)).body as { id: string; items: Array<{ id: string }> };
+    jobs.push(solo.items[0].id);
+    await post(TECH, `/jobs/${solo.items[0].id}/transition`, { to: 'in_repair' }).expect(201);
+    await post(TECH, `/jobs/${solo.items[0].id}/transition`, { to: 'qc_passed' }).expect(201);
+    await post(ADMIN, `/jobs/${solo.items[0].id}/transition`, { to: 'dispatched' }).expect(201);
+    expect((await get(ADMIN, `/orders/${solo.id}`).expect(200)).body.shipments).toMatchObject([{ carrier: null, trackingNo: null, jobIds: [solo.items[0].id] }]);
+  });
+
+  it('a whole miner records the parts inside; a board sent alone later knows the miner it came from', async () => {
+    const sn = (s: string) => `ASM-${tag}-${s}`;
+    const miner = { kind: 'miner', model: 'Antminer S19j Pro', serialNo: sn('M'), reportedFault: 'Hashboard 2 not detected', parts: { hb1: sn('HB1'), hb2: sn('HB2'), psu: sn('PSU') } };
+    expect((await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [{ ...miner, kind: 'hashboard' }] }).expect(409)).body.code).toBe('PARTS_ONLY_MINER');
+    expect((await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [{ ...miner, parts: { hb1: sn('X'), hb2: sn('x') } }] }).expect(409)).body.code).toBe('PART_TWICE');
+    const order = (await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [miner] }).expect(201)).body as { items: Array<{ id: string }> };
+    const job = order.items[0].id;
+    jobs.push(job);
+    const serials = (a: { slots: Array<{ slot: string; part: { serialNo: string } | null }> }) => Object.fromEntries(a.slots.map((s) => [s.slot, s.part?.serialNo ?? null]));
+    expect(serials((await get(ADMIN, `/jobs/${job}/assembly`).expect(200)).body)).toEqual({ hb1: sn('HB1'), hb2: sn('HB2'), hb3: null, ctrl: null, psu: sn('PSU') });
+
+    // The technician on the job swaps hashboard 2, adds the rest and takes the PSU out. Others cannot.
+    await post(TECH, `/jobs/${job}/transition`, { to: 'in_repair' }).expect(201);
+    await put(OTHER, `/jobs/${job}/assembly`, { hb3: sn('HB3') }).expect(404);
+    const out = (await put(TECH, `/jobs/${job}/assembly`, { hb1: sn('HB1'), hb2: sn('HB9'), hb3: sn('HB3'), ctrl: sn('CB'), psu: null }).expect(200)).body;
+    expect(out.changes).toEqual([`Hashboard 2: ${sn('HB2')} replaced by ${sn('HB9')}`, `Hashboard 3: ${sn('HB3')}`, `Control board: ${sn('CB')}`, `PSU: ${sn('PSU')} taken out`]);
+    const events = (await get(ADMIN, `/jobs/${job}`).expect(200)).body.events as Array<{ note: string | null }>;
+    expect(events.some((e) => e.note?.includes('replaced by'))).toBe(true);
+
+    // The old hashboard 2 sent in alone (typed in lower case): the same device, and it knows the miner it was in.
+    const alone = (await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [{ kind: 'hashboard', model: 'S19j Pro hashboard', serialNo: sn('HB2').toLowerCase(), reportedFault: 'Dead chain' }] }).expect(201)).body;
+    jobs.push(alone.items[0].id);
+    expect(await owner.device.count({ where: { serialNo: { equals: sn('HB2'), mode: 'insensitive' } } })).toBe(1);
+    const h = (await get(ADMIN, `/boards/history?serial=${sn('HB2')}`).expect(200)).body;
+    expect(h.fittedIn).toMatchObject([{ minerSerial: sn('M'), slot: 'hb2', to: expect.any(String) }]);
+    const m = (await get(ADMIN, `/boards/history?serial=${sn('M')}`).expect(200)).body;
+    expect(m.parts.map((p: { slot: string; serialNo: string }) => [p.slot, p.serialNo])).toEqual([['hb1', sn('HB1')], ['hb2', sn('HB9')], ['hb3', sn('HB3')], ['ctrl', sn('CB')]]);
+    expect((await get(OTHER, `/boards/history?serial=${sn('M')}`).expect(200)).body.parts).toEqual([]);
+  });
+
+  it('a device sent in again starts with its last chip maps; the customer email comes from the shop; a tracking link can be renewed', async () => {
+    const mail = app.get(MailService);
+    const item = { kind: 'hashboard', model: 'S19j Pro hashboard', serialNo: `CPY-${tag}`, reportedFault: 'Dead chain' };
+    const first = (await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [item] }).expect(201)).body as { id: string; items: Array<{ id: string }> };
+    jobs.push(first.items[0].id);
+    await owner.jobChipMap.create({
+      data: {
+        companyId: counter!.companyId, jobId: first.items[0].id, label: 'Hashboard 1', boardSerialNo: `CPY-${tag}`, taasDesignId: '00000000-0000-4000-8000-000000000001',
+        designVersion: 2, designName: 'Test board', layout: { grid: { cols: 1, rows: 1 } }, chipStatus: { '5': 'replaced' }, createdById: (await owner.user.findFirstOrThrow({ where: { email: ADMIN } })).id,
+      },
+    });
+    await owner.job.update({ where: { id: first.items[0].id }, data: { status: 'dispatched', dispatchedAt: new Date() } });
+
+    const again = (await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [item] }).expect(201)).body as { id: string; items: Array<{ id: string }> };
+    jobs.push(again.items[0].id);
+    const maps = await owner.jobChipMap.findMany({ where: { jobId: again.items[0].id } });
+    expect(maps).toHaveLength(1);
+    expect(maps[0]).toMatchObject({ label: 'Hashboard 1', boardSerialNo: `CPY-${tag}`, designVersion: 2, chipStatus: {} });
+
+    // The customer's email shows the shop as the sender.
+    const before = mail.sent.length;
+    await post(ADMIN, `/orders/${again.id}/tracking/send`).expect(200);
+    expect(mail.sent.slice(before).at(-1)!.fromName).toBeTruthy();
+
+    // A new link: the old one stops working and the new one is emailed.
+    const old = String((await get(ADMIN, `/orders/${again.id}`).expect(200)).body.tracking.url).split('/track/')[1];
+    await post(TECH, `/orders/${again.id}/tracking/renew`).expect(403);
+    expect((await post(ADMIN, `/orders/${again.id}/tracking/renew`).expect(200)).body.sentTo).toBeTruthy();
+    const fresh = String((await get(ADMIN, `/orders/${again.id}`).expect(200)).body.tracking.url).split('/track/')[1];
+    expect(fresh).not.toBe(old);
+    await http().get(`/api/v1/track/${old}`).expect(404);
+    await http().get(`/api/v1/track/${fresh}`).expect(200);
+    expect(mail.sent.at(-1)!.text).toContain(`/track/${fresh}`);
+  });
+
+  it('board history: repairs and chips replaced per board serial, with a warning at the company limits', async () => {
+    const sn = `BRD-${tag}`;
+    const companyId = counter!.companyId;
+    const design = '00000000-0000-4000-8000-000000000001';
+    // Three earlier repairs of the same board, each with a chip map (written directly: layouts come from TAAS).
+    const made: string[] = [];
+    for (const chips of [[1, 2, 3], [3, 4], [5]]) {
+      const job = (await receive(ADMIN, `${sn}-dev`, { kind: 'hashboard', model: 'S19 hashboard' }).expect(201)).body;
+      jobs.push(job.id);
+      made.push(job.id);
+      await owner.jobChipMap.create({
+        data: { companyId, jobId: job.id, label: 'Hashboard 1', boardSerialNo: sn, taasDesignId: design, designVersion: 1, designName: 'Test board', layout: {}, chipStatus: Object.fromEntries(chips.map((c) => [String(c), 'replaced'])), createdById: (await owner.user.findFirstOrThrow({ where: { email: ADMIN } })).id },
+      });
+      await owner.job.update({ where: { id: job.id }, data: { status: 'dispatched', dispatchedAt: new Date() } });
+    }
+    const h = (await get(TECH, `/boards/history?serial=${sn.toLowerCase()}`).expect(200)).body;
+    expect(h).toMatchObject({ repairs: 3, chipsReplaced: 6, warn: true, limits: { repairs: 3, chips: 30 } });
+    // The newest repair also has the map copied from the one before (chips blank) next to the one written here.
+    expect(h.history[0].maps).toEqual(expect.arrayContaining([expect.objectContaining({ designId: design, replaced: [5] }), expect.objectContaining({ replaced: [] })]));
+    // Excluding the job being worked on: two earlier repairs, under the limit.
+    expect((await get(TECH, `/boards/history?serial=${sn}&excludeJob=${made[2]}`).expect(200)).body).toMatchObject({ repairs: 2, warn: false });
+    expect((await get(ADMIN, `/boards/history?serial=NOPE-${tag}`).expect(200)).body).toMatchObject({ repairs: 0, warn: false, history: [] });
+    await get(OTHER, `/boards/history?serial=${sn}`).expect(200).expect((r) => expect(r.body.repairs).toBe(0)); // another company sees nothing
+    await owner.jobChipMap.deleteMany({ where: { jobId: { in: made } } });
   });
 
   it('stock in and adjust need the right role; adjust needs a reason', async () => {

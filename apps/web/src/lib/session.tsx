@@ -40,6 +40,33 @@ export function SessionProvider({ children, fallback }: { children: ReactNode; f
     };
   }, []);
 
+  // Every tab shares one login cookie. When someone signs in as another user in another tab, this tab would keep
+  // showing the old user's menus while the API answers as the new one (owner's report 2026-12-10). So when the tab
+  // comes back into view, check who is signed in and start over if it changed.
+  const meId = me?.id;
+  useEffect(() => {
+    if (!meId) return;
+    let checking = false;
+    const check = () => {
+      if (document.visibilityState !== "visible" || checking) return;
+      checking = true;
+      api<Me>("/me")
+        .then((m) => {
+          if (m.id !== meId) window.location.reload();
+        })
+        .catch(() => undefined) // signed out elsewhere: the 401 already sent the browser to /login
+        .finally(() => {
+          checking = false;
+        });
+    };
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  }, [meId]);
+
   const reload = useCallback(async () => setMe(await api<Me>("/me")), []);
 
   const logout = useCallback(async () => {

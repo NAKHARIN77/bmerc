@@ -32,12 +32,14 @@ const CompanyPatch = z
     country: z.string({ error: 'Choose a country' }).refine(isCountry, 'Choose a country').optional(),
     currency: z.string().refine(isCurrency, 'Unknown currency code').optional(),
     taxRateBps: z.number().int().min(0, 'Between 0% and 100%').max(10_000, 'Between 0% and 100%').optional(),
+    boardWarnRepairs: z.number().int().min(1, 'At least 1').max(100, 'At most 100').optional(),
+    boardWarnChips: z.number().int().min(1, 'At least 1').max(10_000, 'At most 10,000').optional(),
   })
   .refine((b) => Object.keys(b).length > 0, 'Nothing to update');
 
 const select = {
   id: true, name: true, legalName: true, taxId: true, billingEmail: true, billingAddress: true, timezone: true,
-  country: true, currency: true, taxRateBps: true,
+  country: true, currency: true, taxRateBps: true, boardWarnRepairs: true, boardWarnChips: true,
   status: true, createdAt: true,
 } as const;
 

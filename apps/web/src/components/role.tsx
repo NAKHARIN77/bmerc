@@ -21,7 +21,7 @@ const DOES: Record<RoleKey, string> = {
   company_admin: "You run the whole company: every site, customers, staff, invoices, reports and the subscription.",
   site_manager: "You run your sites: receive devices, hand out jobs, return devices, invoices and reports.",
   head_technician: "You lead your team: receive devices, hand jobs to your technicians, repair and return devices.",
-  technician: "Take jobs from To Do, repair them, record tests and the parts you used.",
+  technician: "Take jobs from In, repair them, record tests and the parts you used.",
   stock_keeper: "You keep the spare parts at your sites: stock in and out, transfers and the parts list.",
 };
 

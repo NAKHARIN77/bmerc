@@ -21,6 +21,8 @@ interface Company {
   country: string | null;
   currency: string;
   taxRateBps: number;
+  boardWarnRepairs: number;
+  boardWarnChips: number;
 }
 
 const TEXT_FIELDS = ["legalName", "taxId", "billingEmail", "billingAddress"] as const;
@@ -67,6 +69,8 @@ export function CompanySettings() {
       return;
     }
     body.taxRateBps = Math.round(rate * 100); // percent in the form, basis points in the API
+    body.boardWarnRepairs = Number(f.get("boardWarnRepairs") || 0);
+    body.boardWarnChips = Number(f.get("boardWarnChips") || 0);
     setBusy(true);
     setNotice(null);
     setFields({});
@@ -148,6 +152,19 @@ export function CompanySettings() {
                 {(id) => (
                   <Input id={id} name="taxRate" type="number" min={0} max={100} step={0.01} inputMode="decimal" defaultValue={c.taxRateBps / 100} />
                 )}
+              </Field>
+            </div>
+            <h3 className="mb-1 mt-2 text-sm font-semibold text-navy">Board repair warning</h3>
+            <p className="mb-3 text-xs text-muted">
+              When a board with many earlier repairs comes in, a warning shows on the new order, the chip map and the board history, so you can decide before
+              repairing it again. It shows when either number is reached.
+            </p>
+            <div className="grid gap-x-5 md:grid-cols-2">
+              <Field label="Repairs before" error={fields.boardWarnRepairs} hint="e.g. 3: the warning shows from the 3rd earlier repair">
+                {(id) => <Input id={id} name="boardWarnRepairs" type="number" min={1} max={100} step={1} inputMode="numeric" defaultValue={c.boardWarnRepairs} />}
+              </Field>
+              <Field label="Chips replaced in total" error={fields.boardWarnChips} hint="Across all earlier repairs of the board">
+                {(id) => <Input id={id} name="boardWarnChips" type="number" min={1} max={10000} step={1} inputMode="numeric" defaultValue={c.boardWarnChips} />}
               </Field>
             </div>
             <div className="flex justify-end">

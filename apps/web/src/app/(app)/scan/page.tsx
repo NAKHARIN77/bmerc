@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { ScanPage } from "./scan-page";
 
-export const metadata: Metadata = { title: "Scan QR" };
+export const metadata: Metadata = { title: "Scan" };
 
 // Content waits for the signed-in user (loaded in the browser), so it cannot be instant. See (app)/layout.tsx.
 export const instant = false;
