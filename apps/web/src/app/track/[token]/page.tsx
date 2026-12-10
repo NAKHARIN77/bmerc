@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { TrackPage } from "./track-page";
 
 // The customer's tracking page (owner's feedback 2026-12-09, item 7): opened from the email, no login.
@@ -13,5 +14,10 @@ export const metadata: Metadata = {
 export const instant = false;
 
 export default function Page() {
-  return <TrackPage />;
+  // useParams in the page needs a Suspense boundary here: this route sits outside the (app) layout.
+  return (
+    <Suspense>
+      <TrackPage />
+    </Suspense>
+  );
 }
