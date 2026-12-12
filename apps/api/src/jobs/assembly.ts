@@ -13,7 +13,14 @@ export type Slot = (typeof SLOTS)[number];
 export const SLOT_KIND: Record<Slot, DeviceKind> = { hb1: 'hashboard', hb2: 'hashboard', hb3: 'hashboard', ctrl: 'control_board', psu: 'psu' };
 export const SLOT_LABEL: Record<Slot, string> = { hb1: 'Hashboard 1', hb2: 'Hashboard 2', hb3: 'Hashboard 3', ctrl: 'Control board', psu: 'PSU' };
 
-const serial = z.string().trim().max(120).nullable().optional();
+/** The slot a "Boards worked on" row means, from its name on the test page ("Hashboard 2", "Power supply"). */
+export function slotOfComponent(name: string): Slot | null {
+  const n = name.trim().toLowerCase();
+  if (n === 'power supply' || n === 'psu') return 'psu';
+  return SLOTS.find((s) => SLOT_LABEL[s].toLowerCase() === n) ?? null;
+}
+
+const serial = z.string().trim().max(120).toUpperCase().nullable().optional(); // serials are stored in capitals
 /** Serial per slot. Missing = leave as it is; empty or null = the slot is empty now (on the job page only). */
 export const PartsBody = z.object({ hb1: serial, hb2: serial, hb3: serial, ctrl: serial, psu: serial });
 export type PartsBody = z.infer<typeof PartsBody>;

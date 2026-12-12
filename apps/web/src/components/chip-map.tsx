@@ -164,12 +164,12 @@ function AddChipMap({ job: j, onCancel, onCreated }: { job: JobDetail; onCancel:
         )}
         {miner && slot && !inSlot && assembly.data && (
           <Field label={`${PART_SLOT_LABEL[slot]} SN`} hint="Not given at intake. Type or scan it once: it is saved to Parts inside too.">
-            {(id) => <Input id={id} value={serial} maxLength={120} autoComplete="off" onChange={(e) => setSerial(e.target.value)} />}
+            {(id) => <Input id={id} value={serial} maxLength={120} autoComplete="off" onChange={(e) => setSerial(e.target.value.toUpperCase())} />}
           </Field>
         )}
         {!miner && !lone && (
           <Field label="Board serial number" hint="Type or scan it: the board's repair history follows it from job to job.">
-            {(id) => <Input id={id} value={serial} maxLength={120} autoComplete="off" onChange={(e) => setSerial(e.target.value)} />}
+            {(id) => <Input id={id} value={serial} maxLength={120} autoComplete="off" onChange={(e) => setSerial(e.target.value.toUpperCase())} />}
           </Field>
         )}
         <Field label="Find board design">{(id) => <Input id={id} placeholder="Board name, e.g. S19" value={search} onChange={(e) => setSearch(e.target.value)} />}</Field>
@@ -379,7 +379,7 @@ function ChipMapEditor({
           <div className="mt-2">
             {!serialFixed && (
               <Field label="Board serial number" hint={map.boardSerialNo ? undefined : "Add it so this board's repair history follows it to its next repair."}>
-                {(id) => <Input id={id} value={serial} maxLength={120} autoComplete="off" onChange={(e) => setSerial(e.target.value)} />}
+                {(id) => <Input id={id} value={serial} maxLength={120} autoComplete="off" onChange={(e) => setSerial(e.target.value.toUpperCase())} />}
               </Field>
             )}
             <Field label="Note">{(id) => <Textarea id={id} value={note} maxLength={2000} placeholder="e.g. Reballed chip 12, replaced 40 and 41" onChange={(e) => setNote(e.target.value)} />}</Field>

@@ -56,13 +56,14 @@ export class TrackingService {
     const found = await this.db.raw.orderTracking.findUnique({ where: { orderId }, select: { token: true, companyId: true } });
     if (found) return found.token;
     const token = randomBytes(24).toString('base64url');
-    const made = await this.db.raw.orderTracking.upsert({
-      where: { orderId },
-      create: { orderId, companyId, token },
-      update: {},
-      select: { token: true },
-    });
-    return made.token;
+    try {
+      const made = await this.db.raw.orderTracking.create({ data: { orderId, companyId, token }, select: { token: true } });
+      return made.token;
+    } catch (e) {
+      // Two requests made the link at the same moment (e.g. the "received" email and Resend): keep the first one.
+      if ((e as { code?: string }).code !== 'P2002') throw e;
+      return (await this.db.raw.orderTracking.findUniqueOrThrow({ where: { orderId }, select: { token: true } })).token;
+    }
   }
 
   /**

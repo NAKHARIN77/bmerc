@@ -91,7 +91,7 @@ describe('Repair workflow, stock and device history (e2e)', () => {
       await tx.repairOrder.deleteMany({ where: { id: { in: orders } } });
       await tx.device.deleteMany({ where: { id: { in: devices } } });
       // Parts recorded inside a miner are devices without a job of their own (their rows in device_parts cascade).
-      await tx.device.deleteMany({ where: { serialNo: { startsWith: `ASM-${tag}-` } } });
+      await tx.device.deleteMany({ where: { OR: [{ serialNo: { startsWith: `ASM-${tag}-` } }, { serialNo: `HBN-${tag}` }] } });
       await tx.siteStock.update({ where: { siteId_partId: { siteId: bangkok, partId: part } }, data: { qty: stockBefore } });
       for (const s of bangkokStock) await tx.siteStock.update({ where: { siteId_partId: { siteId: bangkok, partId: s.partId } }, data: { qty: s.qty } });
       await tx.$executeRaw`ALTER TABLE stock_movements ENABLE TRIGGER stock_movements_append_only`;
@@ -111,7 +111,11 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     expect(r.body.number).toMatch(/^TK-\d{4}-\d{4,}$/);
     const again = await receive(ADMIN, `T-${tag}-1`).expect(409);
     expect(again.body.code).toBe('DEVICE_IN_REPAIR');
+    // Small letters and spaces around it are the same serial: the device is found, not received twice.
+    const lower = await receive(ADMIN, `  t-${tag}-1 `).expect(409);
+    expect(lower.body.code).toBe('DEVICE_IN_REPAIR');
   });
+
 
   it('follows the board order and records each step', async () => {
     const id = jobs[0];
@@ -205,7 +209,9 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     const dev = (await get(TECH, `/devices/by-qr/${qc.body.qrCode}`).expect(200)).body;
     await get(OTHER, `/devices/by-qr/${qc.body.qrCode}`).expect(404);
     const hits = (await get(STOCK, `/devices/search?serial=HBN-${tag}`).expect(200)).body;
-    expect(hits.map((h: { id: string }) => h.id)).toEqual([dev.id]);
+    // The miner (its repair history names the new board) and the new board itself, now a part inside the miner.
+    expect(hits.map((h: { id: string }) => h.id)).toContain(dev.id);
+    expect(await owner.device.count({ where: { serialNo: `HBN-${tag}`, kind: 'hashboard' } })).toBe(1);
     // The same search takes the job number, the order number or the QR code (small letters too).
     const j = (await get(ADMIN, `/jobs/${id}`).expect(200)).body as { number: string; order: { number: string } };
     for (const q of [j.number, j.order.number, qc.body.qrCode.toLowerCase()]) {
@@ -548,6 +554,12 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     const events = (await get(ADMIN, `/jobs/${job}`).expect(200)).body.events as Array<{ note: string | null }>;
     expect(events.some((e) => e.note?.includes('replaced by'))).toBe(true);
 
+    // "Replaced" under Boards worked on is enough: Parts inside follows, nothing typed twice. Then back to HB3.
+    await put(TECH, `/jobs/${job}/components`, [{ component: 'Hashboard 3', serialNo: sn('HB3'), replacementSerialNo: sn('HB7'), workDone: 'Swapped', result: 'replaced' }]).expect(200);
+    expect(serials((await get(ADMIN, `/jobs/${job}/assembly`).expect(200)).body).hb3).toBe(sn('HB7'));
+    await put(TECH, `/jobs/${job}/components`, [{ component: 'Hashboard 3', serialNo: sn('HB7'), replacementSerialNo: sn('HB3'), workDone: null, result: 'replaced' }]).expect(200);
+    expect(serials((await get(ADMIN, `/jobs/${job}/assembly`).expect(200)).body).hb3).toBe(sn('HB3'));
+
     // The old hashboard 2 sent in alone (typed in lower case): the same device, and it knows the miner it was in.
     const alone = (await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [{ kind: 'hashboard', model: 'S19j Pro hashboard', serialNo: sn('HB2').toLowerCase(), reportedFault: 'Dead chain' }] }).expect(201)).body;
     jobs.push(alone.items[0].id);
@@ -558,7 +570,7 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     type Inside = { slot: string; serialNo: string; to: string | null };
     expect(m.parts.filter((p: Inside) => !p.to).map((p: Inside) => [p.slot, p.serialNo])).toEqual([['hb1', sn('HB1')], ['hb2', sn('HB9')], ['hb3', sn('HB3')], ['ctrl', sn('CB')]]);
     // What came out stays on record, with the day it came out.
-    expect(m.parts.filter((p: Inside) => p.to).map((p: Inside) => [p.slot, p.serialNo])).toEqual([['hb2', sn('HB2')], ['psu', sn('PSU')]]);
+    expect(m.parts.filter((p: Inside) => p.to).map((p: Inside) => [p.slot, p.serialNo])).toEqual([['hb2', sn('HB2')], ['hb3', sn('HB7')], ['hb3', sn('HB3')], ['psu', sn('PSU')]]);
     expect((await get(OTHER, `/boards/history?serial=${sn('M')}`).expect(200)).body.parts).toEqual([]);
   });
 
@@ -620,7 +632,7 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     expect(h.history[0].maps).toEqual([expect.objectContaining({ designId: design, replaced: [5], bad: [], suspect: [] })]);
     // The board's later jobs start from its last map (chips blank), on the board's own record.
     const copied = await owner.jobChipMap.findMany({ where: { jobId: made[2] }, orderBy: { createdAt: 'asc' } });
-    expect(copied[0]).toMatchObject({ boardSerialNo: `${sn}-dev`, chipStatus: {}, boardDeviceId: expect.any(String) });
+    expect(copied[0]).toMatchObject({ boardSerialNo: `${sn}-DEV`, chipStatus: {}, boardDeviceId: expect.any(String) });
     // Excluding the job being worked on: two earlier repairs, under the limit.
     expect((await get(TECH, `/boards/history?serial=${sn}&excludeJob=${made[2]}`).expect(200)).body).toMatchObject({ repairs: 2, warn: false });
     expect((await get(ADMIN, `/boards/history?serial=NOPE-${tag}`).expect(200)).body).toMatchObject({ repairs: 0, warn: false, history: [] });
@@ -857,5 +869,11 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     await del(ADMIN, `/jobs/${r.id}/photos/${photo.id}`).expect(204);
     expect((await get(ADMIN, `/jobs/${r.id}/photos`).expect(200)).body.photos).toHaveLength(0);
     await get(ADMIN, `/job-photos/${photo.id}/file`).expect(404);
+  });
+
+  it('stores serials in capitals', async () => {
+    const r = await receive(ADMIN, `t-${tag}-low`).expect(201);
+    jobs.push(r.body.id);
+    expect(await owner.device.count({ where: { serialNo: `T-${tag}-LOW` } })).toBe(1);
   });
 });
