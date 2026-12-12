@@ -1,6 +1,7 @@
 "use client";
 
 import { JobPhotosCard } from "@/components/job-photos";
+import { useKnownSerial } from "@/components/assembly";
 import { MinerSpec, boardSlots } from "@/components/miner-spec";
 import { RequestList } from "@/components/part-requests";
 import { useParams, useRouter } from "next/navigation";
@@ -173,7 +174,16 @@ function Boards({ job: j, editable, reload }: { job: JobDetail; editable: boolea
   );
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const set = (i: number, k: keyof Comp, v: string) => setRows((r) => r.map((x, n) => (n === i ? { ...x, [k]: v } : x)));
+  const knownSerial = useKnownSerial(j);
+  const set = (i: number, k: keyof Comp, v: string) =>
+    setRows((r) =>
+      r.map((x, n) => {
+        if (n !== i) return x;
+        // Picking a board fills in its serial when it is already known (Parts inside), so it is not typed twice.
+        if (k === "component" && !x.serialNo) return { ...x, component: v, serialNo: knownSerial(v) };
+        return { ...x, [k]: v };
+      }),
+    );
 
   async function save() {
     setBusy(true);
@@ -217,8 +227,8 @@ function Boards({ job: j, editable, reload }: { job: JobDetail; editable: boolea
             <option value="replaced">Replaced</option>
             <option value="unchanged">Not changed</option>
           </Select>
-          <Input aria-label="Board serial" placeholder="Board serial" value={r.serialNo} disabled={!editable} onChange={(e) => set(i, "serialNo", e.target.value)} />
-          <Input aria-label="New board serial" placeholder="New board serial (if replaced)" disabled={!editable || r.result !== "replaced"} value={r.replacementSerialNo} onChange={(e) => set(i, "replacementSerialNo", e.target.value)} />
+          <Input aria-label="Board serial" placeholder="Board serial" value={r.serialNo} disabled={!editable} onChange={(e) => set(i, "serialNo", e.target.value.toUpperCase())} />
+          <Input aria-label="New board serial" placeholder="New board serial (if replaced)" disabled={!editable || r.result !== "replaced"} value={r.replacementSerialNo} onChange={(e) => set(i, "replacementSerialNo", e.target.value.toUpperCase())} />
           <Input aria-label="Work done on this board" className="sm:col-span-2" placeholder={r.component.startsWith("Hashboard") && chip ? `e.g. Replaced 3 ${chip} chips` : "e.g. Replaced 3 chips"} value={r.workDone} disabled={!editable} onChange={(e) => set(i, "workDone", e.target.value)} />
           {editable && rows.length > 1 && (
             <Button variant="ghost" className="h-8 justify-start sm:col-span-2" onClick={() => setRows((x) => x.filter((_, n) => n !== i))}>

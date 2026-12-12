@@ -16,6 +16,7 @@ import type { TenantTx } from '../prisma/tenant.js';
 import { moveStock } from '../stock/ledger.js';
 import { canAssign, canDispatch, canReceive, canUseParts, canWork } from './permissions.js';
 import { addressText } from './shipping.js';
+import { PartsBody, setParts, slotOfComponent } from './assembly.js';
 import { canMove, newQrCode } from './workflow.js';
 import { CustomerEmail, ItemBody, assertAssignee, assertCanReceive, intakeContext, openOrder, receiveItem } from './intake.js';
 import { workTypeOf } from './work-type.js';
@@ -32,8 +33,8 @@ const ComponentsBody = z
   .array(
     z.object({
       component: text(120).min(1),
-      serialNo: text(120).nullable().optional(),
-      replacementSerialNo: text(120).nullable().optional(),
+      serialNo: text(120).toUpperCase().nullable().optional(),
+      replacementSerialNo: text(120).toUpperCase().nullable().optional(),
       workDone: text(1000).nullable().optional(),
       result: z.enum(ComponentResult),
     }),
@@ -246,6 +247,21 @@ export class JobActionsController {
             replacementSerialNo: r.result === 'replaced' ? r.replacementSerialNo || null : null, workDone: r.workDone || null, result: r.result,
           })),
         });
+      }
+      // A board replaced here is also the new part inside the miner (owner's feedback 2026-12-10: no typing twice).
+      const swaps: PartsBody = {};
+      for (const r of rows) {
+        const slot = slotOfComponent(r.component);
+        if (slot && r.result === 'replaced' && r.replacementSerialNo?.trim()) swaps[slot] = r.replacementSerialNo.trim();
+      }
+      if (Object.keys(swaps).length) {
+        const j = await tx.job.findUniqueOrThrow({ where: { id: job.id }, select: { customerId: true, device: { select: { id: true, kind: true, model: true } } } });
+        if (j.device.kind === 'miner') {
+          const lines = await setParts(tx, me.companyId!, me.id, { id: j.device.id, model: j.device.model, customerId: j.customerId }, swaps, { jobId: job.id, emptyClears: false });
+          if (lines.length) {
+            await tx.jobEvent.create({ data: { companyId: me.companyId!, jobId: job.id, fromStatus: job.status, toStatus: job.status, actorId: me.id, note: `Parts inside: ${lines.join('; ')}` } });
+          }
+        }
       }
     });
     return { ok: true };

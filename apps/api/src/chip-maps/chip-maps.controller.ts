@@ -38,11 +38,11 @@ const CreateBody = z.object({
   slot: z.enum(BOARD_SLOTS).nullable().optional(),
   label: text(60).min(1).optional(),
   // Only needed when the board's serial is not known yet (then it is saved to Parts inside too).
-  boardSerialNo: text(120).nullable().optional(),
+  boardSerialNo: text(120).toUpperCase().nullable().optional(),
 });
 const UpdateBody = z.object({
   label: text(60).min(1).optional(),
-  boardSerialNo: text(120).nullable().optional(),
+  boardSerialNo: text(120).toUpperCase().nullable().optional(),
   note: text(2000).nullable().optional(),
   chipStatus: z.record(z.string().regex(/^\d{1,4}$/), z.enum(CHIP_STATES)).optional(),
   // The spare chip the replaced chips come out of stock as; null: not taken from stock (chip-stock.ts).

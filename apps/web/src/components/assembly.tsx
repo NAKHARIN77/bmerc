@@ -36,7 +36,7 @@ export function PartSerialFields({ value, onChange, errors = {} }: { value: Part
               placeholder="Scan or type"
               maxLength={120}
               value={value[s]}
-              onChange={(e) => onChange({ ...value, [s]: e.target.value })}
+              onChange={(e) => onChange({ ...value, [s]: e.target.value.toUpperCase() })}
             />
           )}
         </Field>
@@ -143,4 +143,19 @@ export function AssemblyCard({ jobId, startOpen }: { jobId: string; startOpen?: 
       )}
     </FoldCard>
   );
+}
+
+/**
+ * The serial already known for a board of this job, so the technician does not type it again (owner's feedback
+ * 2026-12-10): for a whole miner, what was typed under "Parts inside"; for a board sent in alone, its own serial.
+ */
+export function useKnownSerial(job: { id: string; device: { kind: string; serialNo: string } }) {
+  const miner = job.device.kind === "miner";
+  const a = useApi<Assembly>(miner ? `/jobs/${job.id}/assembly` : null);
+  return (component: string): string => {
+    if (!miner) return job.device.kind === "hashboard" && component.toLowerCase().startsWith("hashboard") ? job.device.serialNo : "";
+    const name = component.trim().toLowerCase() === "power supply" ? "psu" : component.trim().toLowerCase();
+    const hit = a.data?.slots.find((s) => s.label.toLowerCase() === name || PART_SLOT_LABEL[s.slot].toLowerCase() === name);
+    return hit?.part?.serialNo ?? "";
+  };
 }

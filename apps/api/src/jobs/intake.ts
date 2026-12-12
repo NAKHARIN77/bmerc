@@ -20,7 +20,8 @@ export const ItemBody = z.object({
   kind: z.enum(DeviceKind),
   model: text(120).min(2),
   minerModelId: z.uuid().nullable().optional(), // picked from the miner model list; model is then its name
-  serialNo: text(120).min(1),
+  // Stored in capitals, so "abc123" and "ABC123" are one device.
+  serialNo: text(120).min(1).toUpperCase(),
   hashrateTh: z.number().min(0).max(100_000).nullable().optional(),
   reportedFault: text(2000).min(3),
   priority: z.enum(JobPriority).default('normal'),
