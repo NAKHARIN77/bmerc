@@ -33,6 +33,7 @@ const TEST_VALUE: Record<TestValue, { label: string; cls: string }> = {
   pass: { label: "Pass", cls: "text-success" },
   fail: { label: "Fail", cls: "text-danger" },
   not_tested: { label: "Not tested", cls: "text-muted" },
+  absent: { label: "Not in this device", cls: "text-muted" },
 };
 const CHIP: Record<ChipState, string> = { bad: "bg-danger text-white", replaced: "bg-success text-white", suspect: "bg-warn text-white" };
 
@@ -92,7 +93,7 @@ export function RepairCard({ r, n, open: startOpen = false }: { r: PartRepair; n
   const [open, setOpen] = useState(startOpen);
   const insideMiner = r.device.kind === "miner" && r.role !== "sent_in";
   const testsFor = (results: PartRepair["tests"][number]["results"]) =>
-    (Object.entries(results ?? {}) as Array<[TestItem, TestValue]>).filter(([k]) => !r.slot || !insideMiner || k === r.slot);
+    (Object.entries(results ?? {}) as Array<[TestItem, TestValue]>).filter(([k, v]) => v !== "absent" && (!r.slot || !insideMiner || k === r.slot));
   return (
     <Card>
       <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full flex-wrap items-start justify-between gap-3 text-left" aria-expanded={open}>

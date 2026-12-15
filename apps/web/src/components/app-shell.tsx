@@ -8,6 +8,7 @@ import { Avatar, RoleBadge, roleDoes, roleKey, roleLabel, roleStyle, workplace }
 import { SessionProvider, useSession, WELCOME_HIDDEN_PREFIX } from "@/lib/session";
 import { Icon, type IconName } from "./icons";
 import { SupportChat } from "./support-chat";
+import { Toaster } from "./toaster";
 import { JOB_VIEW_PATHS } from "./job-views";
 import { Button, ButtonLink, Card } from "./ui";
 import { useApi } from "@/lib/use-api";
@@ -120,6 +121,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <SessionProvider fallback={<div className="p-10 text-center text-muted">Loading…</div>}>
       <Shell>{children}</Shell>
+      <Toaster />
     </SessionProvider>
   );
 }

@@ -311,10 +311,18 @@ function JobCard(props: {
     extra = (
       <>
         <div className="my-2.5 text-xs font-semibold text-danger">Rejected. Reason logged. Waiting for an admin to return it to the customer.</div>
+        {/* A QR label for the board: scanning it shows why it could not be repaired (owner's request 2026-12-16). */}
+        <span className="block" onClick={stop}>
+          <ButtonLink href={`/devices/${j.device.id}/label?job=${j.id}`} variant="secondary" className={btn} icon="printer">
+            Print QR label
+          </ButtonLink>
+        </span>
         {canDispatch && (
-          <Button className={btn} busy={busy} onClick={(e) => (stop(e), void move(j, "dispatched"))}>
-            Return to customer
-          </Button>
+          <span className="block" onClick={stop}>
+            <ButtonLink href={`/orders/${j.order.id}?return=${j.id}`} className={btn} icon="truck">
+              Return to customer
+            </ButtonLink>
+          </span>
         )}
       </>
     );
@@ -360,9 +368,11 @@ function JobCard(props: {
       <>
         <div className="my-2.5 text-xs font-semibold text-success">QC passed</div>
         {canDispatch && (
-          <Button className={btn} busy={busy} onClick={(e) => (stop(e), void move(j, "dispatched"))}>
-            Return to customer
-          </Button>
+          <span className="block" onClick={stop}>
+            <ButtonLink href={`/orders/${j.order.id}?return=${j.id}`} className={btn} icon="truck">
+              Return to customer
+            </ButtonLink>
+          </span>
         )}
       </>
     );

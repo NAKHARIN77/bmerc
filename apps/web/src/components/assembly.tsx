@@ -6,7 +6,7 @@ import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { fmtDate } from "@/lib/format";
-import { Alert, Button, Field, FoldCard, Input } from "./ui";
+import { Alert, Button, FoldCard, Input, Select } from "./ui";
 import { boardHistoryHref } from "./board-history";
 
 // Parts inside a whole miner (owner's feedback 2026-12-09, items 3 and 4): the serial of each hashboard, the
@@ -22,25 +22,64 @@ export function typedParts(p: PartSerials) {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** Five serial fields, each linking to that part's repair history once typed. */
+/**
+ * Serials of the parts inside, one row each (owner's request 2026-12-16): a miner may come in with fewer than three
+ * hashboards, so nothing is laid out up front. Pick which part from the list, then scan or type its serial; add a row
+ * per part. Removing a row clears that part's serial.
+ */
 export function PartSerialFields({ value, onChange, errors = {} }: { value: PartSerials; onChange: (v: PartSerials) => void; errors?: Partial<Record<PartSlot, string>> }) {
+  // Rows shown: every part with a serial, plus rows added and not filled in yet.
+  const [rows, setRows] = useState<PartSlot[]>(() => {
+    const typed = PART_SLOTS.filter((s) => value[s].trim() || errors[s]);
+    return typed.length ? typed : ["hb1"];
+  });
+  const shown = [...rows, ...PART_SLOTS.filter((s) => value[s].trim() && !rows.includes(s))];
+  const free = PART_SLOTS.filter((s) => !shown.includes(s));
+
+  function changeSlot(from: PartSlot, to: PartSlot) {
+    setRows(shown.map((s) => (s === from ? to : s)));
+    onChange({ ...value, [from]: "", [to]: value[from] });
+  }
+  function removeRow(slot: PartSlot) {
+    setRows(shown.filter((s) => s !== slot));
+    if (value[slot]) onChange({ ...value, [slot]: "" });
+  }
+
   return (
-    <div className="grid gap-x-4 sm:grid-cols-2 lg:grid-cols-3">
-      {PART_SLOTS.map((s) => (
-        <Field key={s} label={`${PART_SLOT_LABEL[s]} SN`} error={errors[s]}>
-          {(id) => (
+    <div>
+      {shown.map((s) => (
+        <div key={s} className="mb-2 grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)_auto] items-start gap-2">
+          <Select aria-label="Which part" value={s} onChange={(e) => changeSlot(s, e.target.value as PartSlot)}>
+            {PART_SLOTS.filter((o) => o === s || free.includes(o)).map((o) => (
+              <option key={o} value={o}>
+                {PART_SLOT_LABEL[o]}
+              </option>
+            ))}
+          </Select>
+          <div>
             <Input
-              id={id}
+              aria-label={`${PART_SLOT_LABEL[s]} serial number`}
               autoComplete="off"
               spellCheck={false}
-              placeholder="Scan or type"
+              placeholder="Scan or type the serial"
               maxLength={120}
               value={value[s]}
               onChange={(e) => onChange({ ...value, [s]: e.target.value.toUpperCase() })}
             />
-          )}
-        </Field>
+            {errors[s] && (
+              <p className="mt-1 text-xs text-danger" role="alert">
+                {errors[s]}
+              </p>
+            )}
+          </div>
+          <Button type="button" variant="secondary" icon="trash" aria-label={`Remove ${PART_SLOT_LABEL[s]}`} onClick={() => removeRow(s)} />
+        </div>
       ))}
+      {free.length > 0 && (
+        <Button type="button" variant="secondary" icon="plus" onClick={() => setRows([...shown, free[0]])}>
+          Add a part
+        </Button>
+      )}
     </div>
   );
 }
@@ -158,4 +197,44 @@ export function useKnownSerial(job: { id: string; device: { kind: string; serial
     const hit = a.data?.slots.find((s) => s.label.toLowerCase() === name || PART_SLOT_LABEL[s.slot].toLowerCase() === name);
     return hit?.part?.serialNo ?? "";
   };
+}
+
+/** How the board and part lists of the test record and photos name each slot. */
+const LIST_NAME: Record<PartSlot, string> = { hb1: "Hashboard 1", hb2: "Hashboard 2", hb3: "Hashboard 3", ctrl: "Control board", psu: "Power supply" };
+
+export type PartOption = { value: string; label: string };
+
+/**
+ * A board or part list built from what was typed at intake (owner's request 2026-12-16): the parts whose serials are
+ * in Parts inside come first, each with its serial; the rest of `base` follows under "Not entered at intake".
+ * Values stay the plain names ("Hashboard 1"), so saved records keep reading the same.
+ */
+export function usePartOptions(job: { id: string; device: { kind: string; serialNo: string } } | undefined, base: string[]): { known: PartOption[]; other: PartOption[] } {
+  const miner = job?.device.kind === "miner";
+  const a = useApi<Assembly>(miner ? `/jobs/${job!.id}/assembly` : null);
+  const known: PartOption[] = [];
+  if (miner) {
+    for (const s of a.data?.slots ?? []) if (s.part) known.push({ value: LIST_NAME[s.slot], label: `${LIST_NAME[s.slot]} · SN ${s.part.serialNo}` });
+  } else if (job?.device.kind === "hashboard") {
+    known.push({ value: "Hashboard 1", label: `Hashboard · SN ${job.device.serialNo}` });
+  }
+  const taken = new Set(known.map((k) => k.value));
+  return { known, other: base.filter((b) => !taken.has(b)).map((b) => ({ value: b, label: b })) };
+}
+
+/** The options of a board or part select: intake parts first, then the rest in their own group. */
+export function PartOptionList({ known, other }: { known: PartOption[]; other: PartOption[] }) {
+  const opts = (list: PartOption[]) =>
+    list.map((o) => (
+      <option key={o.value} value={o.value}>
+        {o.label}
+      </option>
+    ));
+  if (!known.length) return <>{opts(other)}</>;
+  return (
+    <>
+      <optgroup label="Entered at intake">{opts(known)}</optgroup>
+      {other.length > 0 && <optgroup label="Not entered at intake">{opts(other)}</optgroup>}
+    </>
+  );
 }

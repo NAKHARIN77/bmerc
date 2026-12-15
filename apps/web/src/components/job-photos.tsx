@@ -8,6 +8,7 @@ import { shrinkImage, toBase64 } from "@/lib/image";
 import type { JobPhoto, PhotoKind } from "@/lib/types";
 import { Alert, Button, Card, Chip, FoldCard, Input, Select } from "@/components/ui";
 import { Icon } from "@/components/icons";
+import { PartOptionList, usePartOptions } from "@/components/assembly";
 
 // Repair photos (owner's decision 2026-12-04): what is broken, what is being worked on, what was repaired.
 // Seen by technicians, head technicians, site managers and the company admin; the API enforces it.
@@ -198,7 +199,21 @@ interface PhotoList {
  * Photos on one job: take or attach new ones (whoever works on the job) and look at them.
  * With `fold` the card opens short on a long page: closed until there are photos, unless `startOpen`.
  */
-export function JobPhotosCard({ jobId, className, fold, startOpen }: { jobId: string; className?: string; fold?: boolean; startOpen?: boolean }) {
+export function JobPhotosCard({
+  jobId,
+  job,
+  className,
+  fold,
+  startOpen,
+}: {
+  jobId: string;
+  /** The job, when the page has it: the part list then starts with the parts entered at intake, with serials. */
+  job?: { id: string; device: { kind: string; serialNo: string } };
+  className?: string;
+  fold?: boolean;
+  startOpen?: boolean;
+}) {
+  const partOpts = usePartOptions(job, PARTS);
   const list = useApi<PhotoList>(`/jobs/${jobId}/photos`);
   const [open, setOpen] = useState<boolean | null>(null);
   const [kind, setKind] = useState<PhotoKind>("damage");
@@ -273,9 +288,7 @@ export function JobPhotosCard({ jobId, className, fold, startOpen }: { jobId: st
                   </label>
                   <Select id="photo-part" className="bg-white" value={component} onChange={(e) => setComponent(e.target.value)}>
                     <option value="">Not specified</option>
-                    {PARTS.map((p) => (
-                      <option key={p}>{p}</option>
-                    ))}
+                    <PartOptionList {...partOpts} />
                   </Select>
                 </div>
                 <div>

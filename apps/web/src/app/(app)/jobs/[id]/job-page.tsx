@@ -122,8 +122,12 @@ export function JobPage() {
                     Print label
                   </Link>
                 </>
+              ) : j.status === "unrepairable" ? (
+                <Link href={`/devices/${j.device.id}/label?job=${j.id}`} className="text-info hover:underline">
+                  Print label
+                </Link>
               ) : (
-                <span className="font-normal text-muted">Made when the job passes QC</span>
+                <span className="font-normal text-muted">Made when the job passes QC or is rejected</span>
               )}
             </IconFact>
             <div className="sm:col-span-2">
@@ -186,7 +190,7 @@ export function JobPage() {
 
       <EarlierRepairsCard job={j} />
       {j.device.kind === "miner" && <AssemblyCard jobId={j.id} startOpen={bench && ON_BENCH.includes(j.status)} />}
-      <JobPhotosCard jobId={j.id} fold startOpen={bench && ON_BENCH.includes(j.status)} />
+      <JobPhotosCard jobId={j.id} job={j} fold startOpen={bench && ON_BENCH.includes(j.status)} />
       <ChipMapsCard job={j} onSaved={job.reload} fold startOpen={bench && ON_BENCH.includes(j.status)} />
     </>
   );
@@ -423,9 +427,17 @@ function WorkCard({ job: j, onSaved }: { job: JobDetail; onSaved: () => void }) 
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <span className="text-sm text-muted">{j.status === "qc_passed" ? "QC passed. Send the device back to the customer." : "Rejected. Send the device back to the customer."}</span>
-            <Button busy={busy} onClick={() => void move("dispatched")} className="lg:w-[240px]">
-              Return to customer
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {j.status === "unrepairable" && (
+                <ButtonLink href={`/devices/${j.device.id}/label?job=${j.id}`} variant="secondary" icon="printer">
+                  Print QR label
+                </ButtonLink>
+              )}
+              {/* The return form on the order asks how it goes back (carrier, tracking no.). */}
+              <ButtonLink href={`/orders/${j.order.id}?return=${j.id}`} icon="truck" className="lg:w-[240px]">
+                Return to customer
+              </ButtonLink>
+            </div>
           </div>
         </>
       )}

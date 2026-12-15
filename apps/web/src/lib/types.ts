@@ -206,7 +206,8 @@ export interface JobRow {
 }
 
 export type TestItem = "hb1" | "hb2" | "hb3" | "ctrl" | "psu" | "fan";
-export type TestValue = "pass" | "fail" | "not_tested";
+/** absent: the part is not in this device, so it is left out of the QC decision. */
+export type TestValue = "pass" | "fail" | "not_tested" | "absent";
 
 export interface JobDetail extends Omit<JobRow, "tests" | "qrPrintLogs"> {
   /** Until QC: the work type the job would be charged as now, from what is recorded on it. Null once charged or closed. */

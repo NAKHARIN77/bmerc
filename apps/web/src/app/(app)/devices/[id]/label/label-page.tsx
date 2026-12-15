@@ -33,12 +33,23 @@ export function LabelPage() {
   const jobParam = useSearchParams().get("job");
   const d = useApi<DeviceHistory>(`/devices/${id}/history`);
   const qcJobs = useApi<Page<JobRow>>("/jobs?status=qc_passed&limit=100");
+  // Rejected jobs print a label too (owner's request 2026-12-16): scanning it shows why the device was not repaired.
+  const rejected = useApi<Page<JobRow>>("/jobs?status=unrepairable&limit=100");
   const jobId = jobParam ?? d.data?.jobs.find((j) => j.qcPassedAt)?.id ?? null;
   const job = useApi<JobDetail>(jobId ? `/jobs/${jobId}` : null);
   const [img, setImg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const code = d.data?.qrCode ?? null;
+  const reject = job.data?.status === "unrepairable" || (!!job.data?.unrepairableReason && !job.data?.qcPassedAt);
+
+  // A job rejected before rejects got a QR code has none yet: make it once, then show the label.
+  const reload = d.reload;
+  const needsCode = !!d.data && !code && !!job.data && reject;
+  useEffect(() => {
+    if (!needsCode || !jobId) return;
+    api(`/jobs/${jobId}/label/code`, { method: "POST" }).then(reload, (e) => setError(errorMessage(e)));
+  }, [needsCode, jobId, reload]);
 
   // Read in the browser only (the page is client-rendered), for the link the label carries.
   const origin = useSyncExternalStore(noSubscribe, () => window.location.origin, () => "");
@@ -58,19 +69,21 @@ export function LabelPage() {
   if (d.error) return <ErrorState error={d.error} onRetry={d.reload} />;
   if (!d.data) return <Loading />;
   const v = d.data;
+  if (!code && (needsCode || (jobId && !job.data && !job.error))) return <Loading />;
   if (!code) {
     return (
       <>
         <PageHeader title="Print QR label" subtitle="No job has passed QC yet" actions={back} />
-        <Card>No label to print yet. A label is created when a job passes QC.</Card>
+        <Card>No label to print yet. A label is created when a job passes QC or is rejected.</Card>
       </>
     );
   }
 
   const j = job.data;
   const test = j?.tests[0];
+  const rejectedOn = (j?.events ?? []).filter((e) => e.toStatus === "unrepairable").map((e) => e.createdAt).sort().pop() ?? null;
   // Picker: every job that passed QC, plus this one if it has since been returned to the customer.
-  const options: Array<Pick<JobRow, "id" | "number" | "device">> = [...(qcJobs.data?.items ?? [])];
+  const options: Array<Pick<JobRow, "id" | "number" | "device"> & { status?: string }> = [...(qcJobs.data?.items ?? []), ...(rejected.data?.items ?? [])];
   if (j && !options.some((o) => o.id === j.id)) options.unshift(j);
 
   // Printed once already: the button shows "✓ Printed"; printing again is a confirmed Reprint.
@@ -100,8 +113,17 @@ export function LabelPage() {
           <b className="block text-[6.5pt]">{code}</b>
           <div className="truncate">{v.model}</div>
           {j && <div>Job: {j.number}</div>}
-          <div>Test: {test ? `${test.passed ? "Pass" : "Fail"} on ${fmtDate(test.testedOn)}` : "Not tested"}</div>
-          <div className="line-clamp-2">Work: {test?.workDone || j?.workNote || "-"}</div>
+          {reject && j ? (
+            <>
+              <div className="text-[6.5pt] font-bold text-[#b91c1c]">REJECT{rejectedOn ? ` · ${fmtDate(rejectedOn)}` : ""}</div>
+              <div className="line-clamp-3 text-[#b91c1c]">{j.unrepairableReason || "-"}</div>
+            </>
+          ) : (
+            <>
+              <div>Test: {test ? `${test.passed ? "Pass" : "Fail"} on ${fmtDate(test.testedOn)}` : "Not tested"}</div>
+              <div className="line-clamp-2">Work: {test?.workDone || j?.workNote || "-"}</div>
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -113,7 +135,7 @@ export function LabelPage() {
       {img && createPortal(<div id="printlabel">{label}</div>, document.body)}
       <PageHeader
         title="Print QR label"
-        subtitle="Only jobs that passed QC can print a label"
+        subtitle="Jobs that passed QC or were rejected can print a label"
         actions={
           <>
             {back}
@@ -151,7 +173,7 @@ export function LabelPage() {
           )}
         </Card>
         <Card>
-          <Field label="Job passed QC">
+          <Field label="Job passed QC or rejected">
             {(fid) => (
               <Select
                 id={fid}
@@ -164,6 +186,7 @@ export function LabelPage() {
                 {options.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.number} · {o.device.model}
+                    {o.status === "unrepairable" ? " · Reject" : ""}
                   </option>
                 ))}
               </Select>

@@ -201,7 +201,7 @@ function PartsInside({ value, onChange }: { value: PartSerials; onChange: (v: Pa
       </button>
       {open && (
         <div className="mt-2">
-          <p className="mb-2 text-[13px] text-muted">Hashboards, control board and PSU. Skip any you do not have now; the technician can add them on the job.</p>
+          <p className="mb-2 text-[13px] text-muted">Pick the part (hashboard, control board or PSU), then scan or type its serial. Add only the parts that came in; the technician can add more on the job.</p>
           <PartSerialFields value={value} onChange={onChange} />
         </div>
       )}

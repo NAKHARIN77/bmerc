@@ -1,7 +1,8 @@
 "use client";
 
 import { JobPhotosCard } from "@/components/job-photos";
-import { useKnownSerial } from "@/components/assembly";
+import { PartOptionList, useKnownSerial, usePartOptions, type Assembly } from "@/components/assembly";
+import type { PartSlot } from "@bmerc/shared";
 import { MinerSpec, boardSlots } from "@/components/miner-spec";
 import { RequestList } from "@/components/part-requests";
 import { useParams, useRouter } from "next/navigation";
@@ -21,7 +22,35 @@ const ITEMS: Array<[TestItem, string]> = [
   ["psu", "Power supply"],
   ["fan", "Cooling fans"],
 ];
-const VALUE_LABEL: Record<TestValue, string> = { not_tested: "Not tested", pass: "Pass", fail: "Fail" };
+const VALUE_LABEL: Record<TestValue, string> = { not_tested: "Not tested", pass: "Pass", fail: "Fail", absent: "Not in this device" };
+const SLOT_ITEM: Record<PartSlot, TestItem> = { hb1: "hb1", hb2: "hb2", hb3: "hb3", ctrl: "ctrl", psu: "psu" };
+
+/**
+ * The parts to test, from what came in (owner's request 2026-12-16): a whole miner tests the parts entered at intake
+ * (Parts inside) and its fans; a lone board or PSU tests just that. Nothing entered: all six, as before.
+ * Null while the miner's parts are still loading.
+ */
+function useTestItems(j: JobDetail): TestItem[] | null {
+  const miner = j.device.kind === "miner";
+  const a = useApi<Assembly>(miner ? `/jobs/${j.id}/assembly` : null);
+  const all = ITEMS.map(([k]) => k);
+  switch (j.device.kind) {
+    case "hashboard":
+      return ["hb1"];
+    case "control_board":
+      return ["ctrl"];
+    case "psu":
+      return ["psu"];
+    case "miner": {
+      if (a.error) return all;
+      if (!a.data) return null;
+      const inside = a.data.slots.filter((s) => s.part).map((s) => SLOT_ITEM[s.slot]);
+      return inside.length ? [...inside, "fan"] : all;
+    }
+    default:
+      return all;
+  }
+}
 const today = () => new Date().toLocaleDateString("en-CA"); // yyyy-mm-dd in local time
 
 /** Test record (technician): results per board before QC, plus the boards and parts used on the job. */
@@ -48,7 +77,13 @@ function TestForm({ job: j, reload }: { job: JobDetail; reload: () => void }) {
   const open = useApi<Page<JobRow>>(`/jobs${qs({ active: "true", limit: 100 })}`);
   const jobs = (open.data?.items ?? []).filter((x) => (x.status === "in_repair" || x.status === "waiting_parts") && (lead || x.assignee?.id === me.id));
   const testable = j.can.work && (j.status === "in_repair" || j.status === "waiting_parts");
-  const allPass = Object.values(results).every((v) => v === "pass");
+  const items = useTestItems(j);
+  const shown = ITEMS.filter(([k]) => !items || items.includes(k));
+  const allPass = shown.length > 0 && shown.every(([k]) => results[k] === "pass");
+  const knownSerial = useKnownSerial(j);
+
+  const sentResults = () =>
+    Object.fromEntries(ITEMS.map(([k]) => [k, !items || items.includes(k) ? (results[k] === "absent" ? "not_tested" : results[k]) : "absent"]));
 
   async function save() {
     setBusy(true);
@@ -56,7 +91,8 @@ function TestForm({ job: j, reload }: { job: JobDetail; reload: () => void }) {
     try {
       const r = await api<{ passed: boolean; status: string }>(`/jobs/${j.id}/tests`, {
         method: "POST",
-        body: { testedOn, testedById: testedBy === me.id ? undefined : testedBy, workDone: work, results },
+        // Parts not in this device are sent as absent, so they do not hold the job back from QC.
+        body: { testedOn, testedById: testedBy === me.id ? undefined : testedBy, workDone: work, results: sentResults() },
       });
       router.replace(r.status === "qc_passed" ? `/devices/${j.device.id}/label?job=${j.id}` : "/board");
     } catch (e) {
@@ -122,11 +158,18 @@ function TestForm({ job: j, reload }: { job: JobDetail; reload: () => void }) {
         <Card>
           <b className="text-base">Test results</b>
           <div className="mt-2">
-            {ITEMS.map(([k, label]) => (
+            {shown.map(([k, itemLabel]) => {
+              const label = j.device.kind === "hashboard" ? "Hashboard" : itemLabel;
+              // The serial entered at intake (Parts inside), or the lone part's own, so the result is tied to the right part.
+              const sn = j.device.kind === "miner" ? knownSerial(itemLabel) : j.device.serialNo;
+              return (
               <div key={k} className="flex items-center justify-between border-b border-soft py-2.5">
-                <span>{label}</span>
+                <span>
+                  {label}
+                  {sn && <span className="ml-2 font-mono text-xs text-muted">SN {sn}</span>}
+                </span>
                 <div className="w-[140px] flex-none">
-                  <Select aria-label={label} className="h-9" value={results[k]} onChange={(e) => setResults((r) => ({ ...r, [k]: e.target.value as TestValue }))}>
+                  <Select aria-label={label} className="h-9" value={results[k] === "absent" ? "not_tested" : results[k]} onChange={(e) => setResults((r) => ({ ...r, [k]: e.target.value as TestValue }))}>
                     {(["not_tested", "pass", "fail"] as const).map((v) => (
                       <option key={v} value={v}>
                         {VALUE_LABEL[v]}
@@ -135,16 +178,23 @@ function TestForm({ job: j, reload }: { job: JobDetail; reload: () => void }) {
                   </Select>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
-          <p className="mt-3 text-xs leading-relaxed text-muted">If every item is Pass, the job moves to Completed / QC. Any Fail sends it back to In repair.</p>
+          {items && items.length < ITEMS.length && (
+            <p className="mt-2 text-xs text-muted">
+              Not in this device: {ITEMS.filter(([k]) => !items.includes(k)).map(([, l]) => l).join(", ")}.
+              {j.device.kind === "miner" ? " From the parts entered at intake (Parts inside on the job)." : ""}
+            </p>
+          )}
+          <p className="mt-3 text-xs leading-relaxed text-muted">If every item listed is Pass, the job moves to Completed / QC. Any Fail sends it back to In repair.</p>
           {error && (
             <div className="mt-3">
               <Alert>{error}</Alert>
             </div>
           )}
           <div className="mt-4 flex justify-end">
-            <Button busy={busy} disabled={!testable} onClick={save}>
+            <Button busy={busy} disabled={!testable || !items} onClick={save}>
               {allPass ? "Save test and print label" : "Save test"}
             </Button>
           </div>
@@ -154,7 +204,7 @@ function TestForm({ job: j, reload }: { job: JobDetail; reload: () => void }) {
         <Boards job={j} editable={j.can.work && j.status !== "todo"} reload={reload} />
         <Parts job={j} reload={reload} />
       </div>
-      <JobPhotosCard jobId={j.id} />
+      <JobPhotosCard jobId={j.id} job={j} />
     </>
   );
 }
@@ -175,6 +225,7 @@ function Boards({ job: j, editable, reload }: { job: JobDetail; editable: boolea
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const knownSerial = useKnownSerial(j);
+  const partOpts = usePartOptions(j, slots);
   const set = (i: number, k: keyof Comp, v: string) =>
     setRows((r) =>
       r.map((x, n) => {
@@ -216,11 +267,7 @@ function Boards({ job: j, editable, reload }: { job: JobDetail; editable: boolea
         <div key={i} className="mb-3 grid gap-2 rounded-lg bg-[#f6f8ff] p-3 sm:grid-cols-2">
           <Select aria-label="Board or part" value={r.component} disabled={!editable} onChange={(e) => set(i, "component", e.target.value)}>
             <option value="">Which board or part?</option>
-            {[...new Set([...slots, ...(r.component ? [r.component] : [])])].map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
+            <PartOptionList known={partOpts.known} other={[...partOpts.other, ...(r.component && !slots.includes(r.component) && !partOpts.known.some((k) => k.value === r.component) ? [{ value: r.component, label: r.component }] : [])]} />
           </Select>
           <Select aria-label="Result" value={r.result} disabled={!editable} onChange={(e) => set(i, "result", e.target.value)}>
             <option value="repaired">Repaired</option>
