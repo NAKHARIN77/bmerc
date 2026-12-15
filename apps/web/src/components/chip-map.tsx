@@ -232,7 +232,9 @@ function ChipMapEditor({
   const [chipPartId, setChipPartId] = useState(map.chipPart?.id ?? "");
   const [note, setNote] = useState(map.note ?? "");
   const [serial, setSerial] = useState(map.boardSerialNo ?? "");
-  const [tool, setTool] = useState<ChipState | "ok">("bad");
+  // No mark is picked at first, so a stray tap never paints a chip the wrong colour.
+  const [tool, setTool] = useState<ChipState | "ok" | null>(null);
+  const [pickFirst, setPickFirst] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A map on a known board takes its serial from the board's record: it is not typed here.
@@ -249,6 +251,7 @@ function ChipMapEditor({
 
   function tap(num: number) {
     if (!editable) return;
+    if (!tool) return setPickFirst(true);
     setStatus((prev) => {
       const next = { ...prev };
       if (tool === "ok" || prev[num] === tool) delete next[num];
@@ -306,16 +309,6 @@ function ChipMapEditor({
         </div>
       </div>
 
-      <ChipStock
-        map={map}
-        editable={editable}
-        chipParts={chipParts}
-        chipPartId={chipPartId}
-        onChipPart={setChipPartId}
-        replaced={counts.replaced ?? 0}
-        taken={taken}
-      />
-
       <BoardHistoryNote h={history} before className="mt-3" />
       {earlier.size > 0 && (
         <p className="mt-2 inline-flex items-center gap-1.5 text-sm text-muted">
@@ -325,14 +318,14 @@ function ChipMapEditor({
 
       {editable && (
         <div className="mt-3 flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Mark chips as">
-          <span className="text-xs font-medium text-muted">Tap a chip to mark it:</span>
+          <span className={cx("text-xs font-medium", pickFirst ? "text-danger" : "text-muted")}>{tool ? "Tap a chip to mark it:" : "Pick a mark first, then tap chips:"}</span>
           {TOOLS.map((t) => (
             <button
               key={t}
               type="button"
               role="radio"
               aria-checked={tool === t}
-              onClick={() => setTool(t)}
+              onClick={() => { setTool(t); setPickFirst(false); }}
               className={cx(
                 "inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-semibold",
                 tool === t ? "bg-primary text-white" : "bg-soft text-ink hover:bg-line",
@@ -373,6 +366,17 @@ function ChipMapEditor({
           })}
         </div>
       </div>
+
+      {/* Next to Save: saving is what takes the chips out of stock. */}
+      <ChipStock
+        map={map}
+        editable={editable}
+        chipParts={chipParts}
+        chipPartId={chipPartId}
+        onChipPart={setChipPartId}
+        replaced={counts.replaced ?? 0}
+        taken={taken}
+      />
 
       {editable ? (
         <>

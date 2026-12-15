@@ -10,6 +10,9 @@ import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as Rea
 const HOLD_MS = 300;
 const MOVE_CANCEL_PX = 8;
 const MARGIN = 8;
+const PANEL_GAP = 12; // gap-3 between the button and its panel
+// The top bar (h-16) stays clear, so the button never covers Change password or Log out.
+const TOP_MIN = 64 + MARGIN;
 const STORAGE_KEY = "bmerc.supportButtonPos";
 
 type Pos = { x: number; y: number }; // top-left of the button, in px from the top-left of the window
@@ -28,7 +31,7 @@ export function useDraggableDock(defaultClass: string) {
     const h = btn.current?.offsetHeight ?? 56;
     return {
       x: window.innerWidth - w, // always against the right edge
-      y: Math.min(Math.max(MARGIN, p.y), Math.max(MARGIN, window.innerHeight - h - MARGIN)),
+      y: Math.min(Math.max(TOP_MIN, p.y), Math.max(TOP_MIN, window.innerHeight - h - MARGIN)),
     };
   };
   const place = (p: Pos | null) => {
@@ -115,12 +118,16 @@ export function useDraggableDock(defaultClass: string) {
   // Where the button and its panel go: on the right edge, low on the screen until moved up or down.
   let containerClass = `fixed right-0 ${defaultClass} flex flex-col items-end`;
   let containerStyle: CSSProperties | undefined;
+  // The panel may only be as tall as the room between the button and the window edge it opens toward,
+  // so its top (or bottom) is never cut off. Default place: bottom-24 (96px) with a button about 56px tall.
+  let panelMaxHeight = `calc(100dvh - ${96 + 56 + PANEL_GAP + MARGIN}px)`;
   if (pos) {
     const { h, vh } = pos;
     const top = pos.y + h / 2 < vh / 2;
     containerClass = `fixed right-0 flex ${top ? "flex-col-reverse" : "flex-col"} items-end`;
     containerStyle = top ? { top: pos.y } : { bottom: vh - pos.y - h };
+    panelMaxHeight = top ? `calc(100dvh - ${pos.y + h + PANEL_GAP + MARGIN}px)` : `${Math.max(0, pos.y - PANEL_GAP - TOP_MIN)}px`;
   }
 
-  return { buttonProps, isDragClick, dragging, containerClass, containerStyle };
+  return { buttonProps, isDragClick, dragging, containerClass, containerStyle, panelMaxHeight };
 }
