@@ -245,8 +245,12 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     const r = await receive(ADMIN, `T-${tag}-3`).expect(201);
     jobs.push(r.body.id);
     await post(TECH, `/jobs/${r.body.id}/transition`, { to: 'in_repair' }).expect(201);
-    await post(TECH, `/jobs/${r.body.id}/transition`, { to: 'unrepairable', reason: 'Board burnt' }).expect(201);
+    const rejected = await post(TECH, `/jobs/${r.body.id}/transition`, { to: 'unrepairable', reason: 'Board burnt' }).expect(201);
     expect((await get(ADMIN, `/jobs/${r.body.id}`).expect(200)).body.creditsCharged).toBe(0);
+    // A rejected device gets a QR code and prints a label, so a scan shows why it was not repaired.
+    expect(rejected.body.qrCode).toMatch(/^BMERC-/);
+    expect((await post(TECH, `/jobs/${r.body.id}/label/code`, {}).expect(201)).body.qrCode).toBe(rejected.body.qrCode);
+    await post(TECH, `/jobs/${r.body.id}/label/printed`, {}).expect(201);
     expect(await credits()).toBe(creditsBefore + 5);
   });
 
@@ -272,7 +276,12 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     await post(TECH, `/jobs/${id}/label/printed`, {}).expect(409); // no QC yet
     const fail = await post(TECH, `/jobs/${id}/tests`, { testedOn: '2026-11-23', results: { ...results, hb2: 'fail' } }).expect(201);
     expect(fail.body).toMatchObject({ passed: false, status: 'in_repair', qrCode: null });
-    const pass = await post(TECH, `/jobs/${id}/tests`, { testedOn: '2026-11-23', workDone: 'Reflowed hb2', results }).expect(201);
+    // Parts not in the device (absent) are left out; one not tested still holds it back, and all absent is no pass.
+    const notTested = await post(TECH, `/jobs/${id}/tests`, { testedOn: '2026-11-23', results: { ...results, hb1: 'absent', hb3: 'not_tested' } }).expect(201);
+    expect(notTested.body).toMatchObject({ passed: false, status: 'in_repair' });
+    const none = { hb1: 'absent', hb2: 'absent', hb3: 'absent', ctrl: 'absent', psu: 'absent', fan: 'absent' };
+    expect((await post(TECH, `/jobs/${id}/tests`, { testedOn: '2026-11-23', results: none }).expect(201)).body.passed).toBe(false);
+    const pass = await post(TECH, `/jobs/${id}/tests`, { testedOn: '2026-11-23', workDone: 'Reflowed hb2', results: { ...results, hb1: 'absent', hb3: 'absent' } }).expect(201);
     expect(pass.body.status).toBe('qc_passed');
     expect(pass.body.qrCode).toMatch(/^BMERC-/);
     await post(TECH, `/jobs/${id}/label/printed`, { copies: 2 }).expect(201);
@@ -283,7 +292,7 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     const job = (await get(TECH, `/jobs/${id}`).expect(200)).body;
     expect(job.qrPrintLogs).toHaveLength(2);
     job.qrPrintLogs.reverse(); // oldest first, so [0] is the first print
-    expect(job.tests.map((t: { passed: boolean }) => t.passed)).toEqual([true, false]);
+    expect(job.tests.map((t: { passed: boolean }) => t.passed)).toEqual([true, false, false, false]);
     expect(job.qrPrintLogs[0]).toMatchObject({ copies: 2, by: expect.any(String) });
   });
 

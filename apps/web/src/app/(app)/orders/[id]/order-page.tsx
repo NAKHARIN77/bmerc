@@ -29,7 +29,10 @@ const FINISHED = ["qc_passed", "unrepairable", "dispatched"];
 export function OrderPage() {
   const { id } = useParams<{ id: string }>();
   const { can } = useSession();
-  const received = useSearchParams().get("received");
+  const params = useSearchParams();
+  const received = params.get("received");
+  // "Return to customer" on a job or the board opens the return form here for that item (owner's request 2026-12-16).
+  const returnJob = params.get("return");
   const allowed = can("company_admin", "site_manager", "head_technician");
   const order = useApi<OrderDetail>(allowed ? `/orders/${id}` : null);
   const [adding, setAdding] = useState(false);
@@ -92,7 +95,7 @@ export function OrderPage() {
       {adding && <AddItemCard order={o} onClose={() => setAdding(false)} onSaved={order.reload} />}
 
       <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
-        <ItemsCard order={o} onChanged={order.reload} />
+        <ItemsCard order={o} onChanged={order.reload} returnJob={returnJob} />
         <div className="flex flex-col gap-4">
           {o.can.bill && <InvoiceCard order={o} />}
           <CustomerCard order={o} />
@@ -112,13 +115,16 @@ const PROGRESS_HINT = {
 } as const;
 
 /** Every item in the order with its own status, and one button to send back whatever is finished. */
-function ItemsCard({ order: o, onChanged }: { order: OrderDetail; onChanged: () => void }) {
+function ItemsCard({ order: o, onChanged, returnJob }: { order: OrderDetail; onChanged: () => void; returnJob?: string | null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [justReturned, setJustReturned] = useState(0);
-  const [sending, setSending] = useState(false);
+  const allReady = o.items.filter((i) => i.canReturn);
+  // Opened for one item: the form starts open with only that item; Cancel or a return goes back to all of them.
+  const [only, setOnly] = useState(returnJob && allReady.some((i) => i.id === returnJob) ? returnJob : null);
+  const [sending, setSending] = useState(!!only);
   const [ship, setShip] = useState<ShipmentDraft>(emptyShipment);
-  const ready = o.items.filter((i) => i.canReturn);
+  const ready = only ? allReady.filter((i) => i.id === only) : allReady;
   const anyReturned = o.items.some((i) => i.dispatchedAt);
   const onBench = o.items.filter((i) => !FINISHED.includes(i.status)).length;
   const currency = o.invoice?.currency;
@@ -137,6 +143,7 @@ function ItemsCard({ order: o, onChanged }: { order: OrderDetail; onChanged: () 
       await api(`/orders/${o.id}/return`, { method: "POST", body: { jobIds: ready.map((i) => i.id), shipment: shipmentBody(ship) } });
       setJustReturned(ready.length);
       setSending(false);
+      setOnly(null);
       setShip(emptyShipment());
       onChanged();
     } catch (e) {
@@ -157,7 +164,7 @@ function ItemsCard({ order: o, onChanged }: { order: OrderDetail; onChanged: () 
             </ButtonLink>
           )}
           {ready.length > 0 && !sending && (
-            <Button onClick={() => (setSending(true), setJustReturned(0), setError(null))} icon="truck">
+            <Button onClick={() => (setSending(true), setOnly(null), setJustReturned(0), setError(null))} icon="truck">
               {ready.length === o.items.length ? "Return all to customer" : `Return ${itemsLabel(ready.length)} to customer`}
             </Button>
           )}
@@ -195,7 +202,7 @@ function ItemsCard({ order: o, onChanged }: { order: OrderDetail; onChanged: () 
             <Button busy={busy} onClick={() => void returnAll()} icon="truck">
               Confirm return
             </Button>
-            <Button variant="secondary" onClick={() => (setSending(false), setError(null))} disabled={busy}>
+            <Button variant="secondary" onClick={() => (setSending(false), setOnly(null), setError(null))} disabled={busy}>
               Cancel
             </Button>
           </div>

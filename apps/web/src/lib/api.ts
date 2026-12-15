@@ -1,5 +1,7 @@
 "use client";
 
+import { isSilent, successMessage, toast } from "./toast";
+
 /** Error shape from the API: { code, message, details } (design doc section 8). */
 export class ApiError extends Error {
   constructor(
@@ -53,6 +55,8 @@ export const DATA_CHANGED = "bmerc:data-changed";
 interface Options {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
+  /** The notice after a change: a message of its own, or false for none. By default one from the path. */
+  toast?: string | false;
 }
 
 export const OFFLINE_MESSAGE = "No internet connection. Check your connection, then try again. Nothing was saved.";
@@ -61,6 +65,20 @@ const TIMEOUT_MS = 30_000;
 
 /** Calls the API through this origin. Refreshes the access token once on 401. */
 export async function api<T>(path: string, opts: Options = {}, retried = false): Promise<T> {
+  const method = opts.method ?? "GET";
+  // Every change on the site says how it went (owner's request 2026-12-16), unless the call asks for quiet.
+  const notify = method !== "GET" && opts.toast !== false && !isSilent(path);
+  try {
+    const out = await send<T>(path, opts, retried);
+    if (notify && !retried) toast(opts.toast || successMessage(method, path) || "Saved");
+    return out;
+  } catch (e) {
+    if (notify && !retried && !(e instanceof ApiError && e.status === 401)) toast(errorMessage(e), "error");
+    throw e;
+  }
+}
+
+async function send<T>(path: string, opts: Options, retried: boolean): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api/v1${path}`, {

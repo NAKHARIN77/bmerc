@@ -401,8 +401,8 @@ export function DeliveryNotePage() {
           <Box label="Deliver to">
             <b>{o.customer.name}</b>
             {o.customer.contactName && <div>Attn: {o.customer.contactName}</div>}
-            {customerAddress.map((l) => (
-              <div key={l}>{l}</div>
+            {customerAddress.map((l, i) => (
+              <div key={i}>{l}</div>
             ))}
             {o.customer.phone && <div>Tel. {o.customer.phone}</div>}
           </Box>

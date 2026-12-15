@@ -10,6 +10,7 @@ import { Alert, Button, Card, Field, FoldCard, Input, Loading, Select, Textarea 
 import { BoardHistoryNote, useBoardHistory } from "./board-history";
 import { PART_SLOT_LABEL } from "@bmerc/shared";
 import { PartLink, type Assembly } from "./assembly";
+import { Icon } from "./icons";
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(" ");
 
@@ -31,6 +32,9 @@ export function ChipMapsCard({ job: j, onSaved, fold, startOpen }: { job: JobDet
   // Spare chips and how many are left at this site: replaced chips come out of stock as one of them.
   const chipParts = useApi<ChipPart[]>(editable && j.chipMaps.length ? `/jobs/${j.id}/chip-parts` : null);
   const takenBy = (mapId: string) => j.parts.filter((p) => p.chipMap?.id === mapId).reduce((n, p) => n + p.qty, 0);
+  const [shownId, setShownId] = useState<string | null>(null);
+  // The board shown: the one picked, else the newest (a map just added is the one to work on).
+  const current = j.chipMaps.find((m) => m.id === shownId) ?? j.chipMaps[j.chipMaps.length - 1];
   const hint = "Mark the ASIC chips on each hashboard. Board layouts come from the TAAS board catalog.";
   const add = editable && !adding && (
     <Button icon="plus" onClick={() => setAdding(true)}>
@@ -45,14 +49,36 @@ export function ChipMapsCard({ job: j, onSaved, fold, startOpen }: { job: JobDet
           onCancel={() => setAdding(false)}
           onCreated={() => {
             setAdding(false);
+            setShownId(null);
             onSaved();
           }}
         />
       )}
       {j.chipMaps.length === 0 && !adding && <p className="mt-4 text-sm text-muted">No chip maps yet.</p>}
-      <div className="mt-2 space-y-6">
+      {/* Several boards: pick one from the list (owner's request 2026-12-16). The others stay mounted, only hidden,
+          so marks not yet saved on one board are kept while looking at another. */}
+      {j.chipMaps.length > 1 && (
+        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <label htmlFor={`chip-map-pick-${j.id}`} className="text-sm font-semibold text-ink">
+            Board
+          </label>
+          <Select id={`chip-map-pick-${j.id}`} value={current?.id ?? ""} onChange={(e) => setShownId(e.target.value)} className="min-w-0 flex-1 sm:max-w-xl">
+            {j.chipMaps.map((m) => (
+              <option key={m.id} value={m.id}>
+                {mapOption(m)}
+              </option>
+            ))}
+          </Select>
+          <span className="text-sm text-muted">
+            {j.chipMaps.findIndex((m) => m.id === current?.id) + 1} of {j.chipMaps.length}
+          </span>
+        </div>
+      )}
+      <div className="mt-2">
         {j.chipMaps.map((m) => (
-          <ChipMapEditor key={`${m.id}:${m.updatedAt}`} jobId={j.id} map={m} editable={editable} onSaved={onSaved} chipParts={chipParts.data} taken={takenBy(m.id)} />
+          <div key={`${m.id}:${m.updatedAt}`} hidden={m.id !== current?.id}>
+            <ChipMapEditor jobId={j.id} map={m} editable={editable} onSaved={onSaved} chipParts={chipParts.data} taken={takenBy(m.id)} />
+          </div>
         ))}
       </div>
     </>
@@ -87,6 +113,13 @@ export function ChipMapsCard({ job: j, onSaved, fold, startOpen }: { job: JobDet
       {body}
     </Card>
   );
+}
+
+/** One line per board in the picker, from what was typed at intake: which board, its serial, design and marks. */
+function mapOption(m: ChipMap) {
+  const n = (s: ChipState) => Object.values(m.chipStatus ?? {}).filter((v) => v === s).length;
+  const marks = [n("bad") && `${n("bad")} bad`, n("replaced") && `${n("replaced")} replaced`, n("suspect") && `${n("suspect")} suspect`].filter(Boolean).join(", ");
+  return [m.label, m.boardSerialNo ? `SN ${m.boardSerialNo}` : "no serial", m.designName, marks || "no marks"].join(" · ");
 }
 
 const HB_SLOTS = ["hb1", "hb2", "hb3"] as const;
@@ -338,75 +371,121 @@ function ChipMapEditor({
         </div>
       )}
 
-      <div className="mt-3 overflow-x-auto px-1 pb-2 pt-2">
-        <div className="grid w-max gap-1" style={{ gridTemplateColumns: `repeat(${grid.cols}, 2.25rem)`, gridTemplateRows: `repeat(${grid.rows}, 2.25rem)` }}>
-          {chips.map((c) => {
-            const s = status[c.num];
-            const t = temps.get(`${c.col},${c.row}`);
-            return (
-              <button
-                key={c.num}
-                type="button"
-                title={`Chip ${c.num}${s ? ` · ${STATE[s].label}` : ""}${earlier.has(c.num) ? " · replaced in an earlier repair" : ""}${t ? ` · T${t}` : ""}`}
-                onClick={() => tap(c.num)}
-                disabled={!editable}
-                style={{ gridColumn: c.col + 1, gridRow: c.row + 1 }}
-                className={cx(
-                  "relative rounded-md text-[11px] font-semibold tabular-nums transition-colors",
-                  s ? STATE[s].cell : "bg-soft text-ink",
-                  editable && !s && "hover:bg-line",
-                  t !== undefined && "ring-2 ring-info ring-offset-1",
-                  earlier.has(c.num) && "outline-2 outline-offset-1 outline-dashed outline-navy",
+      <div className="mt-3 flex flex-col gap-4 lg:flex-row lg:items-start">
+        <div className="min-w-0 overflow-x-auto px-1 pb-2 pt-2">
+          <div className="grid w-max gap-1" style={{ gridTemplateColumns: `repeat(${grid.cols}, 2.25rem)`, gridTemplateRows: `repeat(${grid.rows}, 2.25rem)` }}>
+            {chips.map((c) => {
+              const s = status[c.num];
+              const t = temps.get(`${c.col},${c.row}`);
+              return (
+                <button
+                  key={c.num}
+                  type="button"
+                  title={`Chip ${c.num}${s ? ` · ${STATE[s].label}` : ""}${earlier.has(c.num) ? " · replaced in an earlier repair" : ""}${t ? ` · T${t}` : ""}`}
+                  onClick={() => tap(c.num)}
+                  disabled={!editable}
+                  style={{ gridColumn: c.col + 1, gridRow: c.row + 1 }}
+                  className={cx(
+                    "relative rounded-md text-[11px] font-semibold tabular-nums transition-colors",
+                    s ? STATE[s].cell : "bg-soft text-ink",
+                    editable && !s && "hover:bg-line",
+                    t !== undefined && "ring-2 ring-info ring-offset-1",
+                    earlier.has(c.num) && "outline-2 outline-offset-1 outline-dashed outline-navy",
+                  )}
+                >
+                  {c.num}
+                  {t !== undefined && <span className="absolute -right-1 -top-1.5 rounded bg-info px-0.5 text-[8px] leading-tight text-white">T{t}</span>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        {/* Beside the map (owner's request 2026-12-16): stock, the marked chips, note and Save fill the space on the right.
+            The count left drops as chips are marked replaced; stock moves only on Save. */}
+        <div className="flex min-w-0 flex-1 flex-col gap-3 lg:mt-2">
+          <div className="grid gap-3 xl:grid-cols-2">
+            <ChipStock
+              map={map}
+              editable={editable}
+              chipParts={chipParts}
+              chipPartId={chipPartId}
+              onChipPart={setChipPartId}
+              replaced={counts.replaced ?? 0}
+              taken={taken}
+            />
+            <MarkedChips status={status} />
+          </div>
+
+          {editable ? (
+            <div className="rounded-xl border border-line bg-white p-4 shadow-[0_1px_3px_rgba(16,24,40,.06)]">
+              {!serialFixed && (
+                <Field label="Board serial number" hint={map.boardSerialNo ? undefined : "Add it so this board's repair history follows it to its next repair."}>
+                  {(id) => <Input id={id} value={serial} maxLength={120} autoComplete="off" onChange={(e) => setSerial(e.target.value.toUpperCase())} />}
+                </Field>
+              )}
+              <Field label="Note">{(id) => <Textarea id={id} value={note} maxLength={2000} placeholder="e.g. Reballed chip 12, replaced 40 and 41" onChange={(e) => setNote(e.target.value)} />}</Field>
+              {error && <Alert>{error}</Alert>}
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => void save()} busy={busy} disabled={!dirty}>
+                  Save chip map
+                </Button>
+                {dirty && (
+                  <Button variant="secondary" onClick={() => { setStatus(map.chipStatus ?? {}); setNote(map.note ?? ""); setSerial(map.boardSerialNo ?? ""); setChipPartId(map.chipPart?.id ?? ""); }} disabled={busy}>
+                    Undo changes
+                  </Button>
                 )}
-              >
-                {c.num}
-                {t !== undefined && <span className="absolute -right-1 -top-1.5 rounded bg-info px-0.5 text-[8px] leading-tight text-white">T{t}</span>}
-              </button>
-            );
-          })}
+                <Button variant="secondary" icon="trash" onClick={() => void remove()} disabled={busy} className="ml-auto">
+                  Delete
+                </Button>
+              </div>
+            </div>
+          ) : (
+            map.note && <p className="text-sm"><span className="text-muted">Note:</span> {map.note}</p>
+          )}
         </div>
       </div>
-
-      {/* Next to Save: saving is what takes the chips out of stock. */}
-      <ChipStock
-        map={map}
-        editable={editable}
-        chipParts={chipParts}
-        chipPartId={chipPartId}
-        onChipPart={setChipPartId}
-        replaced={counts.replaced ?? 0}
-        taken={taken}
-      />
-
-      {editable ? (
-        <>
-          <div className="mt-2">
-            {!serialFixed && (
-              <Field label="Board serial number" hint={map.boardSerialNo ? undefined : "Add it so this board's repair history follows it to its next repair."}>
-                {(id) => <Input id={id} value={serial} maxLength={120} autoComplete="off" onChange={(e) => setSerial(e.target.value.toUpperCase())} />}
-              </Field>
-            )}
-            <Field label="Note">{(id) => <Textarea id={id} value={note} maxLength={2000} placeholder="e.g. Reballed chip 12, replaced 40 and 41" onChange={(e) => setNote(e.target.value)} />}</Field>
-          </div>
-          {error && <Alert>{error}</Alert>}
-          <div className="mt-2 flex gap-2">
-            <Button onClick={() => void save()} busy={busy} disabled={!dirty}>
-              Save chip map
-            </Button>
-            {dirty && (
-              <Button variant="secondary" onClick={() => { setStatus(map.chipStatus ?? {}); setNote(map.note ?? ""); setSerial(map.boardSerialNo ?? ""); setChipPartId(map.chipPart?.id ?? ""); }} disabled={busy}>
-                Undo changes
-              </Button>
-            )}
-            <Button variant="secondary" icon="trash" onClick={() => void remove()} disabled={busy} className="ml-auto">
-              Delete
-            </Button>
-          </div>
-        </>
-      ) : (
-        map.note && <p className="mt-2 text-sm"><span className="text-muted">Note:</span> {map.note}</p>
-      )}
     </section>
+  );
+}
+
+/** The chips marked on this map, by mark, so the numbers can be read (or copied into a note) at a glance. */
+function MarkedChips({ status }: { status: Record<string, ChipState> }) {
+  const by = (s: ChipState) => Object.keys(status).filter((k) => status[k] === s).map(Number).sort((x, y) => x - y);
+  const any = Object.keys(status).length > 0;
+  return (
+    <div className="overflow-hidden rounded-xl border border-line bg-white shadow-[0_1px_3px_rgba(16,24,40,.06)]">
+      <div className="flex items-center gap-2.5 border-b border-line bg-soft/60 px-4 py-3">
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-navy text-white">
+          <Icon name="list" size={16} />
+        </span>
+        <div className="min-w-0">
+          <b className="block text-sm text-ink">Marked chips</b>
+          <span className="block text-xs text-muted">Chip numbers on this board</span>
+        </div>
+      </div>
+      <div className="space-y-3 p-4">
+        {!any && <p className="text-sm text-muted">No chips marked yet. Pick a mark above, then tap chips on the map.</p>}
+        {(Object.keys(STATE) as ChipState[]).map((s) => {
+          const nums = by(s);
+          if (!nums.length) return null;
+          return (
+            <div key={s}>
+              <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-muted">
+                <span className={cx("h-2.5 w-2.5 rounded-sm", STATE[s].dot)} />
+                {STATE[s].label} · {nums.length}
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {nums.map((n) => (
+                  <span key={n} className={cx("min-w-7 rounded-md px-1.5 py-0.5 text-center text-xs font-semibold tabular-nums", STATE[s].cell)}>
+                    {n}
+                  </span>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -433,7 +512,7 @@ function ChipStock({
 }) {
   if (!editable) {
     return (
-      <p className="mt-3 text-sm text-muted">
+      <p className="text-sm text-muted">
         {map.chipPart ? (
           <>
             Chips from stock: <b className="text-ink">{map.chipPart.name}</b> × {taken}
@@ -458,13 +537,20 @@ function ChipStock({
   else if (take < 0) effect = `Saving returns ${-take} to stock.`;
   else effect = back ? `Saving returns ${back} ${map.chipPart?.name} to stock.` : "";
 
+  const after = chosen ? chosen.left - take : null;
   return (
-    <div className="mt-3 rounded-lg border border-line bg-white p-3">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <label htmlFor={`chip-part-${map.id}`} className="text-sm font-semibold text-ink">
-          Replaced chips come out of stock as
-        </label>
-        <Select id={`chip-part-${map.id}`} value={chipPartId} onChange={(e) => onChipPart(e.target.value)} className="min-w-0 flex-1 sm:max-w-sm">
+    <div className="overflow-hidden rounded-xl border border-line bg-white shadow-[0_1px_3px_rgba(16,24,40,.06)]">
+      <div className="flex items-center gap-2.5 border-b border-line bg-soft/60 px-4 py-3">
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-navy text-white">
+          <Icon name="cpu" size={16} />
+        </span>
+        <div className="min-w-0">
+          <b className="block text-sm text-ink">Chips from stock</b>
+          <span className="block text-xs text-muted">Replaced chips are taken as this part</span>
+        </div>
+      </div>
+      <div className="p-4">
+        <Select id={`chip-part-${map.id}`} aria-label="Replaced chips come out of stock as" value={chipPartId} onChange={(e) => onChipPart(e.target.value)} className="w-full">
           <option value="">Not taken from stock</option>
           {options.map((p) => (
             <option key={p.id} value={p.id}>
@@ -472,17 +558,44 @@ function ChipStock({
             </option>
           ))}
         </Select>
+
+        {chosen && after !== null && (
+          <div className="mt-4 flex items-stretch gap-2">
+            <div className="flex-1 rounded-lg bg-soft px-3 py-2.5 text-center">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">In stock</div>
+              <div className="mt-0.5 text-3xl font-bold leading-none tabular-nums text-ink">{chosen.left}</div>
+            </div>
+            <div className="flex flex-col items-center justify-center">
+              <span aria-hidden className="text-lg text-muted">→</span>
+              {take !== 0 && (
+                <span className={cx("mt-0.5 rounded-full px-1.5 text-[11px] font-bold tabular-nums", short ? "bg-danger text-white" : take > 0 ? "bg-warn/15 text-warn" : "bg-success/15 text-success")}>
+                  {take > 0 ? `−${take}` : `+${-take}`}
+                </span>
+              )}
+            </div>
+            <div className={cx("flex-1 rounded-lg px-3 py-2.5 text-center ring-1", short ? "bg-danger/10 ring-danger/40" : take ? "bg-primary/5 ring-primary/30" : "bg-soft ring-transparent")}>
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">After save</div>
+              <div className={cx("mt-0.5 text-3xl font-bold leading-none tabular-nums", short ? "text-danger" : take ? "text-primary" : "text-ink")}>{after}</div>
+            </div>
+          </div>
+        )}
+
+        <div className="mt-3 flex items-center justify-between rounded-lg border border-dashed border-line px-3 py-2 text-sm">
+          <span className="text-muted">Used on this board</span>
+          <b className="tabular-nums text-ink">{taken}</b>
+        </div>
+
+        {short ? (
+          <p className="mt-2 text-xs font-semibold text-danger">Not enough in stock: only {chosen.left} left here. Saving will be refused.</p>
+        ) : effect ? (
+          <p className="mt-2 text-xs text-muted">{effect} Stock changes only when you press Save chip map.</p>
+        ) : null}
+        {!chipPartId && chipParts && chipParts.length === 0 && (
+          <p className="mt-2 text-xs text-muted">
+            No spare chip is in Parts yet{map.layout.asicModel ? ` for ${map.layout.asicModel}` : ""}. Add one under Parts (category Chips) to take chips from stock.
+          </p>
+        )}
       </div>
-      <p className="mt-2 text-sm text-muted">
-        Taken from stock for this board: <b className="text-ink">{taken}</b>
-        {effect && <span className={short ? "font-semibold text-danger" : "text-ink"}> · {effect}</span>}
-        {short && <span className="font-semibold text-danger"> Only {chosen.left} left here.</span>}
-      </p>
-      {!chipPartId && chipParts && chipParts.length === 0 && (
-        <p className="mt-1 text-sm text-muted">
-          No spare chip is in Parts yet{map.layout.asicModel ? ` for ${map.layout.asicModel}` : ""}. Add one under Parts (category Chips) to take chips from stock.
-        </p>
-      )}
     </div>
   );
 }

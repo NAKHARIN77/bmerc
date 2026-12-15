@@ -41,7 +41,9 @@ const ComponentsBody = z
   )
   .max(30);
 
-const Result = z.enum(['pass', 'fail', 'not_tested']);
+// absent: not in this device (a miner that came in with two hashboards, a lone board): left out of the QC decision
+// (owner's request 2026-12-16).
+const Result = z.enum(['pass', 'fail', 'not_tested', 'absent']);
 // Hashboards 1-3, control board, power supply, cooling fans (prototype "Test record").
 const TestBody = z.object({
   testedOn: z.iso.date(),
@@ -147,7 +149,8 @@ export class JobActionsController {
       }
 
       let qrCode: string | null = null;
-      if (b.to === 'qc_passed') qrCode = await this.ensureQr(tx, job.deviceId);
+      // A rejected device gets its QR code too (owner's request 2026-12-16): its label shows why it was not repaired.
+      if (b.to === 'qc_passed' || b.to === 'unrepairable') qrCode = await this.ensureQr(tx, job.deviceId);
 
       const done = await tx.job.updateMany({ where: { id: job.id, status: job.status }, data });
       if (done.count !== 1) throw conflict('STALE', 'Someone else changed this job. Reload and try again');
@@ -276,7 +279,7 @@ export class JobActionsController {
   async test(@CurrentUser() me: AuthUser, @Param('id') id: string, @Body() body: unknown, @Req() req: Request) {
     const b = parse(TestBody, body);
     const values = Object.values(b.results);
-    const passed = values.every((v) => v === 'pass');
+    const passed = values.some((v) => v === 'pass') && values.every((v) => v === 'pass' || v === 'absent');
     const weights = passed ? (await limitsFor(this.db.raw, me.companyId!)).creditWeights : null;
     const out = await this.db.tenantTx(me, async (tx) => {
       const job = await this.lockJob(tx, me, id);
@@ -319,7 +322,9 @@ export class JobActionsController {
     const { copies, reprint } = parse(PrintedBody, body ?? {});
     await this.db.tenantTx(me, async (tx) => {
       const job = await this.lockJob(tx, me, id);
-      if (job.status !== 'qc_passed' && job.status !== 'dispatched') throw conflict('NOT_QC_PASSED', 'Only jobs that passed QC can print a label');
+      if (job.status !== 'qc_passed' && job.status !== 'dispatched' && job.status !== 'unrepairable') {
+        throw conflict('NOT_QC_PASSED', 'Only jobs that passed QC or were rejected can print a label');
+      }
       // A second "printed" for the same job must be a deliberate reprint, so repeated clicks do not fill the history.
       if (!reprint && (await tx.qrPrintLog.count({ where: { jobId: job.id } })) > 0) {
         throw conflict('ALREADY_PRINTED', 'This label is already marked as printed. Use Reprint to print it again');
@@ -327,6 +332,23 @@ export class JobActionsController {
       await tx.qrPrintLog.create({ data: { companyId: me.companyId!, jobId: job.id, printedBy: me.id, copies } });
     });
     return { ok: true };
+  }
+
+  /**
+   * The device's QR code for a job that may print a label, made now if it has none: a job rejected before rejects
+   * got a code (2026-12-16) prints its label this way.
+   */
+  @Roles(...COMPANY_ROLES)
+  @Post(':id/label/code')
+  async labelCode(@CurrentUser() me: AuthUser, @Param('id') id: string) {
+    const qrCode = await this.db.tenantTx(me, async (tx) => {
+      const job = await this.lockJob(tx, me, id);
+      if (job.status !== 'qc_passed' && job.status !== 'dispatched' && job.status !== 'unrepairable') {
+        throw conflict('NOT_QC_PASSED', 'Only jobs that passed QC or were rejected can print a label');
+      }
+      return this.ensureQr(tx, job.deviceId);
+    });
+    return { qrCode };
   }
 
   /** Lock the job row for this transaction and load it within the user's scope (404 if out of scope). */
@@ -354,7 +376,7 @@ export class JobActionsController {
     return { workType, creditsCharged: creditsFor(weights[workType], before._sum.creditsCharged ?? 0), chargedAt: now };
   }
 
-  /** The device gets its QR code at its first QC pass and keeps it for later jobs. */
+  /** The device gets its QR code at its first QC pass or reject and keeps it for later jobs. */
   private async ensureQr(tx: TenantTx, deviceId: string) {
     const d = await tx.device.findUniqueOrThrow({ where: { id: deviceId }, select: { qrCode: true } });
     if (d.qrCode) return d.qrCode;
