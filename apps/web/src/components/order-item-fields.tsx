@@ -140,8 +140,8 @@ export function ItemFields({ item, title, onChange, onRemove, models, assignees,
             </>
           )}
         </Field>
-        <Field label="Serial number" error={errors.serialNo}>
-          {(id) => <Input id={id} placeholder="Scan or type the serial" autoComplete="off" value={item.serialNo} autoCapitalize="characters" spellCheck={false} onChange={(e) => onChange({ serialNo: e.target.value.toUpperCase() })} />}
+        <Field label="Serial number" error={errors.serialNo} hint={`On the sticker on the ${item.kind === "miner" ? "side of the miner" : "part"}. Scan the barcode or type it exactly`}>
+          {(id) => <Input id={id} placeholder="e.g. JYZZB3BBCJABG0123" autoComplete="off" value={item.serialNo} autoCapitalize="characters" spellCheck={false} onChange={(e) => onChange({ serialNo: e.target.value.toUpperCase() })} />}
         </Field>
         <Field label="Hashrate (TH/s, optional)" error={errors.hashrateTh}>
           {(id) => <Input id={id} type="number" min={0} step="0.01" inputMode="decimal" value={item.hashrateTh} onChange={(e) => onChange({ hashrateTh: e.target.value })} />}
