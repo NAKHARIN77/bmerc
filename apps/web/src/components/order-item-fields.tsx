@@ -264,14 +264,21 @@ function SeenBefore({ kind, serial }: { kind: DeviceKind; serial: string }) {
     );
   return (
     <div role="status" className="mb-4 rounded-lg bg-[#fef3c7] px-4 py-3 text-sm text-ink">
-      <b>This device has been here before</b> · {d.jobs.length} {d.jobs.length === 1 ? "job" : "jobs"}
+      {/* A part recorded inside a miner has no job of its own: say so instead of "0 jobs" next to "Repaired here before". */}
+      {d.jobs.length ? (
+        <>
+          <b>This device has been here before</b> · {d.jobs.length} {d.jobs.length === 1 ? "job" : "jobs"}
+        </>
+      ) : (
+        <b>This part is already on record from a miner it was inside, but has had no job of its own</b>
+      )}
       {last && (
         <>
           , last {last.number} received {fmtDate(last.receivedAt)}
           {last.reportedFault && <> (“{last.reportedFault}”)</>}
         </>
       )}
-      . Customer last time: <b>{d.customer.name}</b>. The new job joins its history{d.qrCode ? " and its QR label stays the same" : ""}.{" "}
+      . Customer last time: <b>{d.customer.name}</b>{d.customer.name.endsWith(".") ? "" : "."} The new job joins its history{d.qrCode ? " and its QR label stays the same" : ""}.{" "}
       <Link href={`/devices/${d.id}`} target="_blank" className="font-semibold text-info hover:underline">
         See its history
       </Link>

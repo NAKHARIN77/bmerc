@@ -131,7 +131,7 @@ export function SupportChat() {
   return (
     <div className={`${dock.containerClass} z-40 gap-3 print:hidden`} style={dock.containerStyle}>
       {open && (
-        <div role="dialog" aria-label="Support team" className="mr-4 flex h-[min(560px,calc(100dvh-7rem))] w-[calc(100vw-2rem)] max-w-[380px] flex-col sm:mr-6 overflow-hidden rounded-2xl border border-line bg-white shadow-[0_16px_48px_rgba(2,36,72,.22)]">
+        <div role="dialog" aria-label="Support team" className="mr-4 flex h-[560px] w-[calc(100vw-2rem)] max-w-[380px] flex-col sm:mr-6 overflow-hidden rounded-2xl border border-line bg-white shadow-[0_16px_48px_rgba(2,36,72,.22)]" style={{ maxHeight: dock.panelMaxHeight }}>
           <div className="flex items-start gap-3 border-b border-line p-4">
             <span className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[#e6f0f8] text-info" aria-hidden="true">
               <Icon name="headset" size={22} />
@@ -200,7 +200,7 @@ export function LandingSupport() {
   return (
     <div className={`${dock.containerClass} z-40 gap-3`} style={dock.containerStyle}>
       {open && (
-        <div role="dialog" aria-label="Support team" className="mr-4 w-[calc(100vw-2rem)] max-w-[380px] overflow-hidden sm:mr-6 rounded-2xl border border-line bg-white shadow-[0_16px_48px_rgba(2,36,72,.22)]">
+        <div role="dialog" aria-label="Support team" className="mr-4 w-[calc(100vw-2rem)] max-w-[380px] overflow-y-auto sm:mr-6 rounded-2xl border border-line bg-white shadow-[0_16px_48px_rgba(2,36,72,.22)]" style={{ maxHeight: dock.panelMaxHeight }}>
           <div className="flex items-start gap-3 border-b border-line p-4">
             <span className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[#e6f0f8] text-info" aria-hidden="true">
               <Icon name="headset" size={22} />
