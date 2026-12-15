@@ -45,7 +45,7 @@ export function DevicesPage() {
             setSerial(text.trim());
           }}
         >
-          <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Serial, job (TK-…), order (RO-…) or QR code (BMERC-…)" aria-label="Serial, job, order or QR code" autoFocus />
+          <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Serial (e.g. JYZZB3BBCJABG0123), job (TK-…), order (RO-…) or QR code (BMERC-…)" aria-label="Serial, job, order or QR code" autoFocus />
           <Button type="submit" disabled={text.trim().length < 2}>
             Search
           </Button>

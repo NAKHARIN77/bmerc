@@ -8,6 +8,14 @@ const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 export const metadata: Metadata = {
   title: { default: "BMERC", template: "%s · BMERC" },
   description: "Repair center management for Bitcoin mining equipment",
+  // Link previews in LINE, Facebook and Messenger: the share image is app/opengraph-image.jpg (1200 × 630).
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://bmerc.vercel.app"),
+  openGraph: {
+    type: "website",
+    siteName: "BMERC",
+    description: "Track every miner repair from intake to return, with QR history for each device.",
+  },
+  twitter: { card: "summary_large_image" },
   // Browser page translation rewrites the page text behind React's back, which breaks buttons and forms
   // ("This page couldn't load" after Save) and mistranslates labels. The product is English only.
   other: { google: "notranslate" },
