@@ -9,6 +9,7 @@ import { PageQuery, pageArgs, paged, uuid } from '../common/paging.js';
 import { changed } from '../common/diff.js';
 import { CurrentUser, Roles } from '../auth/decorators.js';
 import type { AuthUser } from '../auth/auth-user.js';
+import { TrackingService, trackingUrl } from '../tracking/tracking.service.js';
 
 const text = (max: number) => z.string().trim().max(max).nullable().optional();
 const CustomerBody = z.object({
@@ -41,6 +42,7 @@ export class CustomersController {
   constructor(
     private readonly db: DbService,
     private readonly audit: AuditService,
+    private readonly tracking: TrackingService,
   ) {}
 
   @Roles('company_admin', 'site_manager', 'head_technician')
@@ -95,7 +97,9 @@ export class CustomersController {
       },
     });
     if (!c) throw notFound('Customer');
-    return c;
+    // The customer's tracking link (one for all their orders since 2026-12-16), once they have an order.
+    const hasOrder = await this.db.tenant(me).repairOrder.count({ where: { customerId: c.id } });
+    return { ...c, trackingUrl: hasOrder ? trackingUrl(await this.tracking.customerToken(me.companyId!, c.id)) : null };
   }
 
   @Roles('company_admin')
