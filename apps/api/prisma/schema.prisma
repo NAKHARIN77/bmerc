@@ -42,36 +42,37 @@ enum Role {
 }
 
 model Company {
-  id             String        @id @default(uuid()) @db.Uuid
-  name           String
-  legalName      String?       @map("legal_name")
-  taxId          String?       @map("tax_id")
-  billingEmail   String?       @map("billing_email")
-  billingAddress String?       @map("billing_address")
-  timezone       String        @default("Asia/Bangkok")
-  country        String? // ISO 3166-1 alpha-2; decides the VAT on plan invoices. Required at signup.
-  currency       String        @default("USD") // ISO 4217, for repair invoices to the company's own customers
-  taxRateBps     Int           @default(0) @map("tax_rate_bps") // tax on repair invoices, basis points (700 = 7%)
+  id               String        @id @default(uuid()) @db.Uuid
+  name             String
+  legalName        String?       @map("legal_name")
+  taxId            String?       @map("tax_id")
+  billingEmail     String?       @map("billing_email")
+  billingAddress   String?       @map("billing_address")
+  timezone         String        @default("Asia/Bangkok")
+  country          String? // ISO 3166-1 alpha-2; decides the VAT on plan invoices. Required at signup.
+  currency         String        @default("USD") // ISO 4217, for repair invoices to the company's own customers
+  taxRateBps       Int           @default(0) @map("tax_rate_bps") // tax on repair invoices, basis points (700 = 7%)
   // Board repair history warning: a board with this many earlier repairs, or chips replaced, gets a warning.
-  boardWarnRepairs Int         @default(3) @map("board_warn_repairs")
-  boardWarnChips   Int         @default(30) @map("board_warn_chips")
-  status         CompanyStatus @default(active)
-  createdAt      DateTime      @default(now()) @map("created_at")
-  updatedAt      DateTime      @updatedAt @map("updated_at")
+  boardWarnRepairs Int           @default(3) @map("board_warn_repairs")
+  boardWarnChips   Int           @default(30) @map("board_warn_chips")
+  status           CompanyStatus @default(active)
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
 
-  subscription Subscription?
-  invoices     Invoice[]
-  users        User[]
-  customers    Customer[]
-  sites        Site[]
-  teams        Team[]
-  devices      Device[]
-  jobs         Job[]
-  parts        Part[]
-  minerModels  MinerModel[]
-  auditLogs    AuditLog[]
-  counters     Counter[]
-  orderTracking OrderTracking[]
+  subscription     Subscription?
+  invoices         Invoice[]
+  users            User[]
+  customers        Customer[]
+  sites            Site[]
+  teams            Team[]
+  devices          Device[]
+  jobs             Job[]
+  parts            Part[]
+  minerModels      MinerModel[]
+  auditLogs        AuditLog[]
+  counters         Counter[]
+  orderTracking    OrderTracking[]
+  customerTracking CustomerTracking[]
 
   @@map("companies")
 }
@@ -336,25 +337,26 @@ enum StockMovementType {
 }
 
 model Customer {
-  id          String   @id @default(uuid()) @db.Uuid
-  companyId   String   @map("company_id") @db.Uuid
-  name        String
-  contactName String?  @map("contact_name")
-  email       String?
-  phone       String?
-  country     String?
+  id           String   @id @default(uuid()) @db.Uuid
+  companyId    String   @map("company_id") @db.Uuid
+  name         String
+  contactName  String?  @map("contact_name")
+  email        String?
+  phone        String?
+  country      String?
   // Shipping address, for sending repaired devices back (owner's request 2026-12-04). All optional.
-  addressLine1 String? @map("address_line1")
-  addressLine2 String? @map("address_line2")
+  addressLine1 String?  @map("address_line1")
+  addressLine2 String?  @map("address_line2")
   city         String?
   province     String?
-  postalCode   String? @map("postal_code")
-  createdAt   DateTime @default(now()) @map("created_at")
+  postalCode   String?  @map("postal_code")
+  createdAt    DateTime @default(now()) @map("created_at")
 
-  company Company       @relation(fields: [companyId], references: [id])
-  devices Device[]
-  jobs    Job[]
-  orders  RepairOrder[]
+  company  Company           @relation(fields: [companyId], references: [id])
+  devices  Device[]
+  jobs     Job[]
+  tracking CustomerTracking?
+  orders   RepairOrder[]
 
   @@index([companyId])
   @@map("customers")
@@ -442,9 +444,9 @@ model Device {
   minerModelId String?    @map("miner_model_id") @db.Uuid
   createdAt    DateTime   @default(now()) @map("created_at")
 
-  company    Company     @relation(fields: [companyId], references: [id])
-  customer   Customer    @relation(fields: [customerId], references: [id])
-  minerModel MinerModel? @relation(fields: [minerModelId], references: [id])
+  company    Company      @relation(fields: [companyId], references: [id])
+  customer   Customer     @relation(fields: [customerId], references: [id])
+  minerModel MinerModel?  @relation(fields: [minerModelId], references: [id])
   jobs       Job[]
   // A whole miner: the parts inside it, now and before. A part: the miners it has been in.
   parts      DevicePart[] @relation("PartParent")
@@ -495,13 +497,13 @@ model RepairOrder {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
-  customer Customer     @relation(fields: [customerId], references: [id])
-  site     Site         @relation(fields: [siteId], references: [id])
-  jobs     Job[]
+  customer  Customer       @relation(fields: [customerId], references: [id])
+  site      Site           @relation(fields: [siteId], references: [id])
+  jobs      Job[]
   // A voided invoice stays on record; a new one can then be issued. At most one not-void invoice per order
   // (partial unique index job_invoices_one_live_per_order in the migration).
-  invoices JobInvoice[]
-  tracking OrderTracking?
+  invoices  JobInvoice[]
+  tracking  OrderTracking?
   shipments Shipment[]
 
   @@unique([companyId, number])
@@ -548,6 +550,19 @@ model OrderTracking {
   @@map("order_tracking")
 }
 
+/// One tracking link per customer, showing all their recent orders (owner's request 2026-12-16). Bills stay per order.
+model CustomerTracking {
+  customerId String   @id @map("customer_id") @db.Uuid
+  companyId  String   @map("company_id") @db.Uuid
+  token      String   @unique
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@map("customer_tracking")
+}
+
 model Job {
   id                 String      @id @default(uuid()) @db.Uuid
   companyId          String      @map("company_id") @db.Uuid
@@ -574,19 +589,19 @@ model Job {
   createdAt          DateTime    @default(now()) @map("created_at")
   updatedAt          DateTime    @updatedAt @map("updated_at")
 
-  company     Company         @relation(fields: [companyId], references: [id])
-  order       RepairOrder     @relation(fields: [orderId], references: [id])
-  shipment    Shipment?       @relation(fields: [shipmentId], references: [id])
-  device      Device          @relation(fields: [deviceId], references: [id])
-  customer    Customer        @relation(fields: [customerId], references: [id])
-  site        Site            @relation(fields: [siteId], references: [id])
-  assignee    User?           @relation("JobAssignee", fields: [assigneeId], references: [id])
-  events      JobEvent[]
-  components  JobComponent[]
-  parts       JobPart[]
-  qrPrintLogs QrPrintLog[]
-  tests       JobTest[]
-  movements   StockMovement[]
+  company      Company          @relation(fields: [companyId], references: [id])
+  order        RepairOrder      @relation(fields: [orderId], references: [id])
+  shipment     Shipment?        @relation(fields: [shipmentId], references: [id])
+  device       Device           @relation(fields: [deviceId], references: [id])
+  customer     Customer         @relation(fields: [customerId], references: [id])
+  site         Site             @relation(fields: [siteId], references: [id])
+  assignee     User?            @relation("JobAssignee", fields: [assigneeId], references: [id])
+  events       JobEvent[]
+  components   JobComponent[]
+  parts        JobPart[]
+  qrPrintLogs  QrPrintLog[]
+  tests        JobTest[]
+  movements    StockMovement[]
   // Invoice lines that bill this item. The invoice itself belongs to the order.
   invoiceLines JobInvoiceLine[]
 
@@ -754,7 +769,7 @@ model Part {
   movements StockMovement[]
   transfers StockTransfer[]
   jobParts  JobPart[]
-  chipMaps  JobChipMap[] @relation("ChipMapPart")
+  chipMaps  JobChipMap[]    @relation("ChipMapPart")
 
   requests PartRequest[]
 
@@ -799,12 +814,12 @@ model StockMovement {
 }
 
 model JobPart {
-  id         String @id @default(uuid()) @db.Uuid
-  companyId  String @map("company_id") @db.Uuid
-  jobId      String @map("job_id") @db.Uuid
-  partId     String @map("part_id") @db.Uuid
+  id         String  @id @default(uuid()) @db.Uuid
+  companyId  String  @map("company_id") @db.Uuid
+  jobId      String  @map("job_id") @db.Uuid
+  partId     String  @map("part_id") @db.Uuid
   qty        Int
-  movementId BigInt @map("movement_id")
+  movementId BigInt  @map("movement_id")
   // Chips taken by a chip map (chip-stock.ts): qty follows the chips marked replaced; returned only from the map.
   chipMapId  String? @map("chip_map_id") @db.Uuid
 

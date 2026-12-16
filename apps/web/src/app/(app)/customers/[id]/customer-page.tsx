@@ -91,6 +91,7 @@ export function CustomerPage() {
         </dl>
       </Card>
       <ShippingCard customer={c} canEdit={can("company_admin")} />
+      {c.trackingUrl && <TrackingLinkCard url={c.trackingUrl} email={c.email} />}
       <SectionTitle className="mt-6">Orders</SectionTitle>
       {orders.error ? (
         <ErrorState error={orders.error} onRetry={orders.reload} />
@@ -142,5 +143,37 @@ function ContactItem({ label, children }: { label: string; children: React.React
       <dt className="text-xs font-medium text-muted">{label}</dt>
       <dd className="mt-0.5 break-words text-ink">{children || "—"}</dd>
     </div>
+  );
+}
+
+/**
+ * The customer's one tracking link (owner's request 2026-12-16): every open order and those sent back lately. It is
+ * in every status email; to stop an old link, use Make a new link on any of their orders.
+ */
+function TrackingLinkCard({ url, email }: { url: string; email: string | null }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Card className="mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <b className="text-base">Tracking link</b>
+          <p className="mt-1 text-sm text-muted">
+            One link for all of this customer&apos;s orders. It is in every status email{email ? ` to ${email}` : ""}. To stop an old link, press Make a new link on any of their orders.
+          </p>
+        </div>
+        <span className="flex flex-wrap gap-2">
+          <Button
+            variant="secondary"
+            icon="clipboard"
+            onClick={() => void navigator.clipboard?.writeText(url).then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))}
+          >
+            {copied ? "Copied" : "Copy link"}
+          </Button>
+          <ButtonLink href={url} variant="secondary" icon="eye">
+            Open
+          </ButtonLink>
+        </span>
+      </div>
+    </Card>
   );
 }

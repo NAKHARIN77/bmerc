@@ -466,7 +466,7 @@ function TrackingCard({ order: o, onRenewed }: { order: OrderDetail; onRenewed: 
   // The old link stops working; the new one is emailed (owner's request 2026-12-10).
   async function renew() {
     const to = email ? ` and email the new one to ${email}` : "";
-    if (!window.confirm(`Make a new tracking link? The old link stops working${to}.`)) return;
+    if (!window.confirm(`Make a new tracking link for ${o.customer.name}? Their old links stop working, for every order${to}.`)) return;
     setBusy(true);
     setMsg(null);
     try {
@@ -474,9 +474,9 @@ function TrackingCard({ order: o, onRenewed }: { order: OrderDetail; onRenewed: 
       onRenewed();
       setMsg(
         !r.sentTo
-          ? { ok: true, text: "New link made. The old one no longer works." }
+          ? { ok: true, text: "New link made. The old links no longer work." }
           : r.delivered
-            ? { ok: true, text: `New link sent to ${r.sentTo}. The old one no longer works.` }
+            ? { ok: true, text: `New link sent to ${r.sentTo}. The old links no longer work.` }
             : { ok: false, text: `New link made, but the email to ${r.sentTo} could not be sent. Try Resend later.` },
       );
     } catch (err) {
@@ -489,6 +489,7 @@ function TrackingCard({ order: o, onRenewed }: { order: OrderDetail; onRenewed: 
   return (
     <Card>
       <b className="text-base">Customer tracking</b>
+      <p className="mt-1 text-xs text-muted">One link per customer: it shows this order and their other repairs. The invoice stays per order.</p>
       {email ? (
         <p className="mt-2 flex items-center gap-2 text-sm text-ink" title="Emails go out when items are received, wait for parts, are finished and are sent back. No login needed.">
           <Icon name="mail" size={16} className="flex-none text-muted" />

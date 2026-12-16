@@ -259,6 +259,8 @@ export interface CustomerRow {
 
 export interface CustomerDetail extends ShippingAddress {
   id: string;
+  /** The customer's tracking link, one for all their orders. Null until they have an order. */
+  trackingUrl?: string | null;
   name: string;
   contactName: string | null;
   email: string | null;
@@ -567,10 +569,18 @@ export interface CryptoWallet {
 export interface TrackingPage {
   company: string;
   contactEmail: string | null;
-  site: { name: string; address: string | null; province: string | null; country: string | null };
   customer: string;
+  /** customer: every recent order of the customer (one link per customer); order: an older link for one order. */
+  scope: "customer" | "order";
+  /** Orders sent back longer ago than this are not shown on a customer link. */
+  recentDays: number;
+  orders: TrackingOrder[];
+}
+
+export interface TrackingOrder {
   number: string;
   receivedAt: string;
+  site: { name: string; address: string | null; province: string | null; country: string | null };
   items: Array<{
     number: string;
     kind: DeviceKind;

@@ -4,9 +4,9 @@ import { countries, DEVICE_KIND_LABEL } from "@bmerc/shared";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { fmtDate, fmtDateTime } from "@/lib/format";
-import type { TrackingPage } from "@/lib/types";
+import type { TrackingOrder, TrackingPage } from "@/lib/types";
 
-type Item = TrackingPage["items"][number];
+type Item = TrackingOrder["items"][number];
 type Load = { state: "loading" } | { state: "error"; notFound: boolean } | { state: "ok"; data: TrackingPage; at: Date };
 
 /** How each item looks, in the customer's words. Colors carry a word too, never color alone. */
@@ -62,25 +62,111 @@ export function TrackPage() {
   );
 }
 
+const FINISHED: Array<Item["status"]> = ["qc_passed", "unrepairable", "dispatched"];
+const isBack = (o: TrackingOrder) => o.items.length > 0 && o.items.every((i) => i.status === "dispatched");
+
+/** Every order on the link (one per customer since 2026-12-16), newest first; bills stay per order. */
 function Tracking({ data: d, at, onReload }: { data: TrackingPage; at: Date; onReload: () => void }) {
-  const finished = d.items.filter((i) => ["qc_passed", "unrepairable", "dispatched"].includes(i.status)).length;
-  const back = d.items.filter((i) => i.status === "dispatched").length;
-  const country = d.site.country ? (countries().find((c) => c.code === d.site.country)?.name ?? d.site.country) : null;
-  const place = [d.site.address, d.site.province, country].filter(Boolean).join(", ");
-  const n = d.items.length;
+  const many = d.scope === "customer";
+  // The repair center's address: from the newest order (orders of one customer usually share a site).
+  const site = d.orders[0]?.site;
+  const country = site?.country ? (countries().find((c) => c.code === site.country)?.name ?? site.country) : null;
+  const place = site ? [site.address, site.province, country].filter(Boolean).join(", ") : "";
+  const open = d.orders.filter((o) => !isBack(o)).length;
   return (
     <>
       <header className="mb-6">
         <div className="text-sm font-semibold uppercase tracking-wide text-muted">Repair tracking</div>
         <h1 className="mt-1 text-2xl font-bold text-navy sm:text-3xl">{d.company}</h1>
+        <p className="mt-1 text-sm text-muted">
+          {d.customer}
+          {many && d.orders.length > 0 && ` · ${d.orders.length} ${d.orders.length === 1 ? "order" : "orders"}${open ? `, ${open} in progress` : ""}`}
+        </p>
       </header>
 
-      <section className="mb-5 rounded-xl bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,.05)]">
+      {d.orders.length === 0 && (
+        <section className="rounded-xl bg-white p-8 text-center shadow-[0_1px_2px_rgba(0,0,0,.05)]">
+          <b className="text-ink">No repairs in progress</b>
+          <p className="mt-1 text-sm text-muted">Orders sent back more than {d.recentDays} days ago are not shown. New orders appear here as soon as we receive them.</p>
+        </section>
+      )}
+
+      <div className="flex flex-col gap-8">
+        {/* Orders still in progress first, then those sent back in full (folded); newest first within each. */}
+        {[...d.orders.filter((o) => !isBack(o)), ...d.orders.filter(isBack)].map((o) => (
+          <OrderBlock key={o.number} o={o} fold={many && d.orders.length > 1} />
+        ))}
+      </div>
+
+      <footer className="mt-8 border-t border-line pt-5 text-sm text-muted">
+        <div className="font-semibold text-ink">{d.company}</div>
+        {site && (
+          <div>
+            {site.name}
+            {place ? ` · ${place}` : ""}
+          </div>
+        )}
+        <p className="mt-2">
+          Questions about a repair? {d.contactEmail ? <>Email <a className="font-semibold text-info hover:underline" href={`mailto:${d.contactEmail}`}>{d.contactEmail}</a> or reply to our email.</> : "Reply to our email."}
+        </p>
+        <p className="mt-3 flex flex-wrap items-center gap-x-2 text-xs text-neutral">
+          Updated {fmtDateTime(at.toISOString())}.
+          <button onClick={onReload} className="font-semibold text-info hover:underline">
+            Refresh
+          </button>
+          <span>
+            ·{" "}
+            {many
+              ? `This page shows your orders in progress and those sent back in the last ${d.recentDays} days. Please do not share the link.`
+              : "This page shows only this order. Please do not share the link."}
+          </span>
+        </p>
+      </footer>
+    </>
+  );
+}
+
+/**
+ * One order: how far it is, then each item. An order sent back in full is folded to one line (owner's choice
+ * 2026-12-16), so the orders still in progress stand out; a tap opens it.
+ */
+function OrderBlock({ o, fold }: { o: TrackingOrder; fold: boolean }) {
+  const n = o.items.length;
+  const finished = o.items.filter((i) => FINISHED.includes(i.status)).length;
+  const back = o.items.filter((i) => i.status === "dispatched").length;
+  const allBack = fold && n > 0 && back === n;
+  const [open, setOpen] = useState(false);
+  if (allBack && !open) {
+    const lastBack = o.items.map((i) => i.dates.returned).filter((d): d is string => !!d).sort().pop();
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-expanded={false}
+        className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-5 py-3.5 text-left shadow-[0_1px_2px_rgba(0,0,0,.05)] transition-colors hover:bg-soft"
+      >
+        <span className="min-w-0">
+          <b className="text-ink">Order {o.number}</b>
+          <span className="text-sm text-muted">
+            {" "}
+            · {n === 1 ? "1 item" : `${n} items`} · all sent back{lastBack ? ` ${fmtDate(lastBack)}` : ""}
+          </span>
+        </span>
+        <span className="flex items-center gap-2 text-sm font-semibold text-info">
+          <span className="rounded-full bg-navy px-2.5 py-0.5 text-xs font-semibold text-white">Sent back</span>
+          Show
+        </span>
+      </button>
+    );
+  }
+  return (
+    <section aria-label={`Order ${o.number}`}>
+      <div className="mb-3 rounded-xl bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,.05)]">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <div className="text-lg font-semibold text-ink">Order {d.number}</div>
+            <div className="text-lg font-semibold text-ink">Order {o.number}</div>
             <div className="text-sm text-muted">
-              {d.customer} · received {fmtDate(d.receivedAt)}
+              Received {fmtDate(o.receivedAt)} · {n === 1 ? "1 item" : `${n} items`}
             </div>
           </div>
           <div className="text-sm sm:text-right">
@@ -88,38 +174,23 @@ function Tracking({ data: d, at, onReload }: { data: TrackingPage; at: Date; onR
               {finished} of {n} finished
             </b>
             {back > 0 && <div className="text-muted">{back === n ? "All sent back" : `${back} sent back`}</div>}
+            {allBack && (
+              <button type="button" onClick={() => setOpen(false)} className="mt-1 text-sm font-semibold text-info hover:underline">
+                Hide
+              </button>
+            )}
           </div>
         </div>
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-soft" role="progressbar" aria-valuemin={0} aria-valuemax={n} aria-valuenow={finished} aria-label="Items finished">
-          <div className="h-full rounded-full bg-success" style={{ width: `${(finished / n) * 100}%` }} />
+          <div className="h-full rounded-full bg-success" style={{ width: `${n ? (finished / n) * 100 : 0}%` }} />
         </div>
-      </section>
-
-      <h2 className="mb-3 text-base font-semibold text-ink">{n === 1 ? "Your item" : `Your ${n} items`}</h2>
+      </div>
       <div className="flex flex-col gap-3">
-        {d.items.map((it, i) => (
+        {o.items.map((it, i) => (
           <ItemCard key={it.number} it={it} index={i + 1} />
         ))}
       </div>
-
-      <footer className="mt-8 border-t border-line pt-5 text-sm text-muted">
-        <div className="font-semibold text-ink">{d.company}</div>
-        <div>
-          {d.site.name}
-          {place ? ` · ${place}` : ""}
-        </div>
-        <p className="mt-2">
-          Questions about this order? {d.contactEmail ? <>Email <a className="font-semibold text-info hover:underline" href={`mailto:${d.contactEmail}`}>{d.contactEmail}</a> or reply to our email.</> : "Reply to our email."}
-        </p>
-        <p className="mt-3 flex flex-wrap items-center gap-x-2 text-xs text-neutral">
-          Updated {fmtDateTime(at.toISOString())}.
-          <button onClick={onReload} className="font-semibold text-info hover:underline">
-            Refresh
-          </button>
-          <span>· This page shows only this order. Please do not share the link.</span>
-        </p>
-      </footer>
-    </>
+    </section>
   );
 }
 
@@ -129,7 +200,7 @@ function ItemCard({ it, index }: { it: Item; index: number }) {
   const steps = [
     { label: "Received", at: it.dates.received, done: true },
     { label: it.status === "waiting_parts" ? "Waiting for parts" : "Repairing", at: it.dates.repairing, done: it.status !== "todo" },
-    { label: rejected ? "Cannot be repaired" : "Repaired", at: it.dates.finished, done: ["qc_passed", "unrepairable", "dispatched"].includes(it.status) },
+    { label: rejected ? "Cannot be repaired" : "Repaired", at: it.dates.finished, done: FINISHED.includes(it.status) },
     { label: "Sent back", at: it.dates.returned, done: it.status === "dispatched" },
   ];
   const current = steps.filter((s) => s.done).length - 1;

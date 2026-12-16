@@ -476,9 +476,33 @@ describe('Repair workflow, stock and device history (e2e)', () => {
 
       // The page needs no login and shows nothing internal (no technician, notes or money).
       const page = (await http().get(`/api/v1/track/${token}`).expect(200)).body;
-      expect(page.items.map((i: { stage: string }) => i.stage)).toEqual(['Waiting for parts', 'Cannot be repaired']);
-      expect(page.items[1]).toMatchObject({ result: 'rejected', reason: 'Burnt' });
+      expect(page).toMatchObject({ scope: 'customer', customer: `No mail ${tag}` });
+      expect(page.orders).toHaveLength(1);
+      expect(page.orders[0].items.map((i: { stage: string }) => i.stage)).toEqual(['Waiting for parts', 'Cannot be repaired']);
+      expect(page.orders[0].items[1]).toMatchObject({ result: 'rejected', reason: 'Burnt' });
       expect(JSON.stringify(page)).not.toMatch(/assignee|Somsak|workNote|Cents|credits/i);
+
+      // One link per customer (2026-12-16): a second order uses the same link and shows on the same page, newest
+      // first, each order on its own (bills stay per order). Another customer's orders never show.
+      const second = (await post(ADMIN, '/orders', { customerId: noMail.id, siteId: bangkok, items: [item(`TRK-${tag}-3`)] }).expect(201)).body as { id: string; number: string; items: Array<{ id: string }> };
+      jobs.push(second.items[0].id);
+      expect(String((await get(ADMIN, `/orders/${second.id}`).expect(200)).body.tracking.url)).toContain(`/track/${token}`);
+      expect(String((await get(ADMIN, `/customers/${noMail.id}`).expect(200)).body.trackingUrl)).toContain(`/track/${token}`);
+      const both = (await http().get(`/api/v1/track/${token}`).expect(200)).body;
+      expect(both.orders.map((o: { number: string }) => o.number)).toEqual([second.number, detail.number]);
+      expect(JSON.stringify(both)).not.toContain(`T-${tag}`); // serials of other customers' devices
+
+      // An order sent back more than 90 days ago drops off the page.
+      await owner.job.updateMany({ where: { id: { in: [a, b] } }, data: { status: 'dispatched', dispatchedAt: new Date(Date.now() - 91 * 86_400_000) } });
+      expect((await http().get(`/api/v1/track/${token}`).expect(200)).body.orders.map((o: { number: string }) => o.number)).toEqual([second.number]);
+
+      // A link for one order, sent before 2026-12-16, still opens that order; a new customer link stops it.
+      const legacy = `legacy${tag}`.padEnd(24, 'x');
+      await owner.orderTracking.create({ data: { orderId: order.id, companyId: counter!.companyId, token: legacy } });
+      expect((await http().get(`/api/v1/track/${legacy}`).expect(200)).body).toMatchObject({ scope: 'order', orders: [{ number: detail.number }] });
+      await post(ADMIN, `/orders/${second.id}/tracking/renew`).expect(200);
+      await http().get(`/api/v1/track/${legacy}`).expect(404);
+      await http().get(`/api/v1/track/${token}`).expect(404);
       await http().get(`/api/v1/track/${'x'.repeat(32)}`).expect(404);
       await http().get('/api/v1/track/short').expect(400);
 
@@ -533,7 +557,7 @@ describe('Repair workflow, stock and device history (e2e)', () => {
     detail = (await get(ADMIN, `/orders/${order.id}`).expect(200)).body;
     const token = String(detail.tracking.url).split('/track/')[1];
     const page = (await http().get(`/api/v1/track/${token}`).expect(200)).body;
-    expect(page.items.map((i: { shipment: { carrier: string; trackingNo: string } }) => [i.shipment.carrier, i.shipment.trackingNo])).toEqual([['DHL', '1234567890'], ['FedEx', '77778888']]);
+    expect(page.orders.find((o: { number: string }) => o.number === detail.number).items.map((i: { shipment: { carrier: string; trackingNo: string } }) => [i.shipment.carrier, i.shipment.trackingNo])).toEqual([['DHL', '1234567890'], ['FedEx', '77778888']]);
 
     // Sent back from the board on its own: still a shipment, to fill in on the order page.
     const solo = (await post(ADMIN, '/orders', { customerId: customer, siteId: bangkok, items: [item(`SHP-${tag}-3`)] }).expect(201)).body as { id: string; items: Array<{ id: string }> };

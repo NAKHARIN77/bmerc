@@ -10,9 +10,11 @@ import type { DeviceKind, JobStatus } from '../generated/prisma/enums.js';
 /** Same as DEVICE_KIND_LABEL in @bmerc/shared (the API keeps its own copy, like region.ts). */
 const KIND: Record<DeviceKind, string> = { miner: 'Whole miner', hashboard: 'Hashboard', control_board: 'Control board', psu: 'PSU', other: 'Other' };
 
-// Customer tracking (owner's feedback 2026-12-09, item 7). Customers never log in. Each order has one secret link,
-// emailed to the customer when the devices come in and again in every later email. The page shows how far each
-// item is, in the customer's words, and nothing internal: no technician names, notes, tests, prices or credits.
+// Customer tracking (owner's feedback 2026-12-09, item 7). Customers never log in. Each customer has one secret link
+// (since 2026-12-16; before, one per order), emailed when devices come in and again in every later email. The page
+// shows each open order, and those sent back in the last RECENT_DAYS, item by item in the customer's words, and
+// nothing internal: no technician names, notes, tests, prices or credits. Bills stay one per order.
+// Order links sent before 2026-12-16 still open their own order, until the customer's link is renewed.
 
 /** What the customer reads for each status. */
 export const CUSTOMER_STAGE: Record<JobStatus, string> = {
@@ -28,6 +30,11 @@ export const CUSTOMER_STAGE: Record<JobStatus, string> = {
 const EMAIL_ON: JobStatus[] = ['waiting_parts', 'qc_passed', 'unrepairable', 'dispatched'];
 
 type Kind = 'received' | 'update';
+
+/** Orders sent back longer ago than this drop off the customer's page. */
+export const RECENT_DAYS = 90;
+
+const newToken = () => randomBytes(24).toString('base64url');
 
 /** The tracking page address for a token. */
 export function trackingUrl(token: string) {
@@ -51,28 +58,49 @@ export class TrackingService {
     private readonly mail: MailService,
   ) {}
 
-  /** The order's token, made the first time it is needed. Called only with an order already read under RLS. */
+  /**
+   * The tracking token for an order: its customer's link, made the first time it is needed. Called only with an
+   * order already read under RLS.
+   */
   async token(companyId: string, orderId: string) {
-    const found = await this.db.raw.orderTracking.findUnique({ where: { orderId }, select: { token: true, companyId: true } });
+    const o = await forTenant(this.db.raw, companyId).repairOrder.findUniqueOrThrow({ where: { id: orderId }, select: { customerId: true } });
+    return this.customerToken(companyId, o.customerId);
+  }
+
+  /** The customer's token, made the first time it is needed. Called only with a customer read under RLS. */
+  async customerToken(companyId: string, customerId: string) {
+    const found = await this.db.raw.customerTracking.findUnique({ where: { customerId }, select: { token: true } });
     if (found) return found.token;
-    const token = randomBytes(24).toString('base64url');
     try {
-      const made = await this.db.raw.orderTracking.create({ data: { orderId, companyId, token }, select: { token: true } });
+      const made = await this.db.raw.customerTracking.create({ data: { customerId, companyId, token: newToken() }, select: { token: true } });
       return made.token;
     } catch (e) {
       // Two requests made the link at the same moment (e.g. the "received" email and Resend): keep the first one.
       if ((e as { code?: string }).code !== 'P2002') throw e;
-      return (await this.db.raw.orderTracking.findUniqueOrThrow({ where: { orderId }, select: { token: true } })).token;
+      return (await this.db.raw.customerTracking.findUniqueOrThrow({ where: { customerId }, select: { token: true } })).token;
     }
   }
 
   /**
-   * A new link for the order; the old one stops working at once (owner's request 2026-12-10). For when the link
-   * reached someone it should not, e.g. the customer forwarded the email. Called only with an order read under RLS.
+   * A new link for the order's customer; every old link of that customer stops working at once, the customer link
+   * and any order link sent before (owner's request 2026-12-10). For when a link reached someone it should not.
+   * Called only with an order read under RLS.
    */
   async renew(companyId: string, orderId: string) {
-    const token = randomBytes(24).toString('base64url');
-    await this.db.raw.orderTracking.upsert({ where: { orderId }, create: { orderId, companyId, token }, update: { token, createdAt: new Date() }, select: { token: true } });
+    const db = forTenant(this.db.raw, companyId);
+    const o = await db.repairOrder.findUniqueOrThrow({ where: { id: orderId }, select: { customerId: true } });
+    // The customer's orders read under RLS first: order_tracking has no RLS, but a filter through repair_orders would.
+    const orderIds = (await db.repairOrder.findMany({ where: { customerId: o.customerId }, select: { id: true } })).map((x) => x.id);
+    const token = newToken();
+    await this.db.raw.$transaction([
+      this.db.raw.orderTracking.deleteMany({ where: { companyId, orderId: { in: orderIds } } }),
+      this.db.raw.customerTracking.upsert({
+        where: { customerId: o.customerId },
+        create: { customerId: o.customerId, companyId, token },
+        update: { token, createdAt: new Date() },
+        select: { token: true },
+      }),
+    ]);
     return token;
   }
 
@@ -151,7 +179,7 @@ export class TrackingService {
       ...picked.map(line),
       '',
       ...(parcels.size ? [parcels.size === 1 ? 'Follow the parcel:' : 'Follow the parcels:', ...parcels.values(), ''] : []),
-      'See where every item in this order is, at any time:',
+      'See where every item is, for this order and your other repairs with us, at any time:',
       link,
       '',
       kind === 'received' ? 'We will email you again when there is news. No account or password is needed.' : 'No account or password is needed.',
@@ -159,19 +187,34 @@ export class TrackingService {
       company,
       order.site.name,
       '',
-      'This link shows only this order. Please do not share it.',
+      'This link shows all your current repairs with us. Please do not share it.',
     ].join('\n');
     const ok = await this.mail.send({ to: order.customer.email, subject, text, replyTo: order.site.company.billingEmail ?? undefined, fromName: company });
     return { sent: true as const, delivered: ok };
   }
 
-  /** The public tracking page. Unknown tokens are a plain 404. */
+  /**
+   * The public tracking page. A customer link shows every open order of that customer and those sent back in the
+   * last RECENT_DAYS, newest first; an order link (sent before 2026-12-16) shows its own order. Unknown tokens are a
+   * plain 404.
+   */
   async page(token: string) {
-    const t = await this.db.raw.orderTracking.findUnique({ where: { token }, select: { orderId: true, companyId: true } });
+    const byCustomer = await this.db.raw.customerTracking.findUnique({ where: { token }, select: { customerId: true, companyId: true } });
+    const byOrder = byCustomer ? null : await this.db.raw.orderTracking.findUnique({ where: { token }, select: { orderId: true, companyId: true } });
+    const t = byCustomer ?? byOrder;
     if (!t) throw notFound('Tracking link');
     const db = forTenant(this.db.raw, t.companyId);
-    const order = await db.repairOrder.findUnique({
-      where: { id: t.orderId },
+    const since = new Date(Date.now() - RECENT_DAYS * 86_400_000);
+    const where = byCustomer
+      ? {
+          customerId: byCustomer.customerId,
+          OR: [{ jobs: { some: { status: { not: 'dispatched' as const } } } }, { jobs: { some: { dispatchedAt: { gte: since } } } }],
+        }
+      : { id: byOrder!.orderId };
+    const orders = await db.repairOrder.findMany({
+      where,
+      orderBy: { receivedAt: 'desc' },
+      take: 50,
       select: {
         number: true, receivedAt: true,
         customer: { select: { name: true } },
@@ -187,40 +230,48 @@ export class TrackingService {
         },
       },
     });
-    if (!order) throw notFound('Tracking link');
+    if (!byCustomer && !orders.length) throw notFound('Tracking link');
+    const head = byCustomer
+      ? await db.customer.findUniqueOrThrow({ where: { id: byCustomer.customerId }, select: { name: true, company: { select: { name: true, billingEmail: true } } } })
+      : { name: orders[0].customer.name, company: orders[0].site.company };
     return {
-      company: order.site.company.name,
-      contactEmail: order.site.company.billingEmail,
-      site: { name: order.site.name, address: order.site.address, province: order.site.province, country: order.site.country },
-      customer: order.customer.name,
-      number: order.number,
-      receivedAt: order.receivedAt,
-      items: order.jobs.map((j) => {
-        const first = (s: JobStatus) => j.events.find((e) => e.toStatus === s)?.createdAt ?? null;
-        const last = (s: JobStatus) => j.events.filter((e) => e.toStatus === s).at(-1)?.createdAt ?? null;
-        const rejected = j.status === 'unrepairable' || (j.status === 'dispatched' && !!j.unrepairableReason);
-        return {
-          number: j.number,
-          kind: j.device.kind,
-          model: j.device.model,
-          serialNo: j.device.serialNo,
-          status: j.status,
-          stage: CUSTOMER_STAGE[j.status],
-          result: rejected ? ('rejected' as const) : j.qcPassedAt ? ('repaired' as const) : null,
-          reason: rejected ? j.unrepairableReason : null,
-          dates: {
-            received: j.receivedAt,
-            repairing: first('in_repair'),
-            finished: rejected ? last('unrepairable') : j.qcPassedAt,
-            returned: j.dispatchedAt,
-          },
-          // How it went back: carrier, tracking number and the carrier's own tracking page. Null before it is sent.
-          shipment:
-            j.status === 'dispatched' && j.shipment
-              ? { carrier: carrierLabel(j.shipment.carrier), trackingNo: j.shipment.trackingNo, trackUrl: carrierTrackUrl(j.shipment.carrier, j.shipment.trackingNo) }
-              : null,
-        };
-      }),
+      company: head.company.name,
+      contactEmail: head.company.billingEmail,
+      customer: head.name,
+      /** customer: every recent order of the customer; order: an older link that shows one order. */
+      scope: byCustomer ? ('customer' as const) : ('order' as const),
+      recentDays: RECENT_DAYS,
+      orders: orders.map((order) => ({
+        number: order.number,
+        receivedAt: order.receivedAt,
+        site: { name: order.site.name, address: order.site.address, province: order.site.province, country: order.site.country },
+        items: order.jobs.map((j) => {
+          const first = (s: JobStatus) => j.events.find((e) => e.toStatus === s)?.createdAt ?? null;
+          const last = (s: JobStatus) => j.events.filter((e) => e.toStatus === s).at(-1)?.createdAt ?? null;
+          const rejected = j.status === 'unrepairable' || (j.status === 'dispatched' && !!j.unrepairableReason);
+          return {
+            number: j.number,
+            kind: j.device.kind,
+            model: j.device.model,
+            serialNo: j.device.serialNo,
+            status: j.status,
+            stage: CUSTOMER_STAGE[j.status],
+            result: rejected ? ('rejected' as const) : j.qcPassedAt ? ('repaired' as const) : null,
+            reason: rejected ? j.unrepairableReason : null,
+            dates: {
+              received: j.receivedAt,
+              repairing: first('in_repair'),
+              finished: rejected ? last('unrepairable') : j.qcPassedAt,
+              returned: j.dispatchedAt,
+            },
+            // How it went back: carrier, tracking number and the carrier's own tracking page. Null before it is sent.
+            shipment:
+              j.status === 'dispatched' && j.shipment
+                ? { carrier: carrierLabel(j.shipment.carrier), trackingNo: j.shipment.trackingNo, trackUrl: carrierTrackUrl(j.shipment.carrier, j.shipment.trackingNo) }
+                : null,
+          };
+        }),
+      })),
     };
   }
 }
